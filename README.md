@@ -12,6 +12,7 @@ The repository is intentionally public so users can inspect the implementation, 
 - Denies access for the configured banned role and shows an appeal message instead of the macro UI.
 - Stores optional Discord bot credentials in Windows Credential Manager, never in the normal settings file.
 - Keeps telemetry such as CPU, RAM, and GPU values local to the device for display.
+- The setup package replaces only a verified existing Szendo Macro installation and removes its known shortcuts/registration before installing the new payload. It does not delete unrelated files or its own running installer.
 
 The role IDs and OAuth behaviour are visible in [`DiscordMembershipGate.cs`](./SzendoMacroUI/DiscordMembershipGate.cs). No bot token, API key, password, or private signing key belongs in this repository.
 
