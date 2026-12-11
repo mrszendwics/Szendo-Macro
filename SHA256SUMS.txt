@@ -1,0 +1,6 @@
+Szendo Macro 1.5.90.exe  06D93636C478313966411DE6B9978F4CDE418D8A9B7507A9146E3FAFAC32CDFE
+Szendo Macro Setup 1.5.90.exe  61D936F0E3F4D3DDD1D71E0A23B490BD23AA52CE93801C1918A244ABBAFF37C5
+
+# The setup executable is distributed as a GitHub Release asset because GitHub
+# rejects normal repository files larger than 100 MB. Generate its checksum
+# locally with: Get-FileHash "Szendo Macro Setup 1.5.90.exe" -Algorithm SHA256

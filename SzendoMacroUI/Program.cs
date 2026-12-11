@@ -1,0 +1,133 @@
+using System;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace SzendoMacroUI;
+
+internal static class Program
+{
+	private static int _crashDialogShown;
+
+	[STAThread]
+	private static void Main(string[] args)
+	{
+		string devVersion = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "dev";
+		string mutexName = AppBuild.IsDeveloperBuild ? "Local\\SZENDO_SzendoMacro_Dev_" + devVersion : "Local\\SZENDO_SzendoMacro";
+		using Mutex instanceMutex = new Mutex(true, mutexName, out bool createdNew);
+		if (!createdNew)
+		{
+			MessageBox.Show("Szendo Macro is already running. Check the system tray for its window.", "Already running", MessageBoxButtons.OK, MessageBoxIcon.Information);
+			return;
+		}
+
+		ApplicationConfiguration.Initialize();
+		Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
+		Application.ThreadException += OnThreadException;
+		AppDomain.CurrentDomain.UnhandledException += OnUnhandledException;
+		TaskScheduler.UnobservedTaskException += OnUnobservedTaskException;
+		try
+		{
+			RunApplication(args);
+		}
+		catch (Exception exception)
+		{
+			ReportException(exception, "Startup");
+		}
+	}
+
+	private static void RunApplication(string[] args)
+	{
+		if (!PolicyConsent.EnsureAccepted())
+		{
+			return;
+		}
+	#if !SZENDO_DEV_BUILD
+		if (!DiscordMembershipGate.EnsureMemberAtStartup())
+		{
+			return;
+		}
+	#endif
+		LicenseTier licenseTier;
+		string licenseStatus;
+#if SZENDO_DEV_BUILD
+		licenseTier = LicenseTier.Dev;
+		licenseStatus = "DEV BUILD: all modules and configuration are unlocked.";
+#else
+		licenseTier = DiscordMembershipGate.CurrentRank;
+		licenseStatus = licenseTier switch
+		{
+			LicenseTier.Dev => "Dev rank verified through Discord. All modules and configuration are unlocked.",
+			LicenseTier.Owner => "Owner role verified through Discord. Full access is unlocked.",
+			LicenseTier.Booster => "Booster role verified through Discord. Full access is unlocked.",
+			LicenseTier.Vip => "VIP role verified through Discord. Reset Building is unlocked.",
+			_ => "Discord sign-in verified. Free access is active; a server role unlocks rank features."
+		};
+#endif
+		Application.Run(new MainForm(args.Any((string arg) => arg.Equals("--tray", StringComparison.OrdinalIgnoreCase)), licenseTier, licenseStatus));
+	}
+
+	private static void OnThreadException(object? sender, ThreadExceptionEventArgs e)
+	{
+		ReportException(e.Exception, "Windows Forms UI thread");
+	}
+
+	private static void OnUnhandledException(object sender, UnhandledExceptionEventArgs e)
+	{
+		Exception exception = e.ExceptionObject as Exception ?? new Exception(e.ExceptionObject?.ToString() ?? "Unknown unhandled error.");
+		ReportException(exception, e.IsTerminating ? "Fatal application error" : "Unhandled application error");
+	}
+
+	private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+	{
+		ReportException(e.Exception, "Background task", showDialog: false);
+		e.SetObserved();
+	}
+
+	private static void ReportException(Exception exception, string source, bool showDialog = true)
+	{
+		string reportPath = WriteCrashReport(exception, source);
+		if (showDialog && Interlocked.Exchange(ref _crashDialogShown, 1) == 0)
+		{
+			MessageBox.Show(
+				"An unexpected error occurred. Details were saved to:\n" + reportPath + "\n\n" + exception.Message,
+				"Szendo Macro error",
+				MessageBoxButtons.OK,
+				MessageBoxIcon.Error);
+		}
+	}
+
+	internal static void RecordRecoverableException(Exception exception, string source)
+	{
+		_ = WriteCrashReport(exception, source);
+	}
+
+	private static string WriteCrashReport(Exception exception, string source)
+	{
+		try
+		{
+			string directory = Path.Combine(AppBuild.DataDirectory, "crash-reports");
+			Directory.CreateDirectory(directory);
+			string path = Path.Combine(directory, "crash-" + DateTime.UtcNow.ToString("yyyyMMdd-HHmmss-fff") + "-" + Process.GetCurrentProcess().Id + "-" + Guid.NewGuid().ToString("N")[..8] + ".txt");
+			StringBuilder report = new StringBuilder();
+			report.AppendLine("Szendo Macro " + typeof(Program).Assembly.GetName().Version);
+			report.AppendLine("Source: " + source);
+			report.AppendLine("UTC: " + DateTime.UtcNow.ToString("O"));
+			report.AppendLine("OS: " + Environment.OSVersion);
+			report.AppendLine("64-bit OS: " + Environment.Is64BitOperatingSystem);
+			report.AppendLine(".NET: " + Environment.Version);
+			report.AppendLine();
+			report.AppendLine(exception.ToString());
+			File.WriteAllText(path, report.ToString(), Encoding.UTF8);
+			return path;
+		}
+		catch
+		{
+			return "the crash log could not be written";
+		}
+	}
+}
