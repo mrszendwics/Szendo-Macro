@@ -533,6 +533,10 @@ internal sealed class MainForm : Form
 
 	private bool HasSettingsAccess => AppBuild.IsDeveloperBuild || _licenseTier is LicenseTier.Owner or LicenseTier.Booster or LicenseTier.Dev;
 
+	// Tweaks can change Windows settings and therefore require the elevated
+	// ranks. VIP and Free users keep the tab visible, but it stays locked.
+	private bool HasTweaksAccess => AppBuild.IsDeveloperBuild || _licenseTier is LicenseTier.Owner or LicenseTier.Booster or LicenseTier.Dev;
+
 	private bool HasResetBuildingAccess => AppBuild.IsDeveloperBuild || _licenseTier != LicenseTier.None;
 
 	protected override CreateParams CreateParams
@@ -851,6 +855,11 @@ internal sealed class MainForm : Form
 
 	private void OpenTweaksPage()
 	{
+		if (!HasTweaksAccess)
+		{
+			ShowTweaksRankRequired();
+			return;
+		}
 		ShowPage(MacroMode.Tools);
 		if (_tweakPage != null && !_tweakPage.IsDisposed)
 		{
@@ -3685,6 +3694,13 @@ internal sealed class MainForm : Form
 			"Rank required", MessageBoxButtons.OK, MessageBoxIcon.Information);
 	}
 
+	private void ShowTweaksRankRequired()
+	{
+		MessageBox.Show(this,
+			"Tweaks are locked. An active Booster, Owner, or Dev Discord role is required to use Windows tweaks.",
+			"Rank required", MessageBoxButtons.OK, MessageBoxIcon.Information);
+	}
+
 	private void ShowQuickStart(MacroMode? requestedMode = null)
 	{
 		MacroMode mode = requestedMode ?? _navButtons.Where(pair => pair.Value.Selected && pair.Key is not MacroMode.AboutUs and not MacroMode.Settings)
@@ -6408,6 +6424,11 @@ internal sealed class MainForm : Form
 		_isActive = _activeModes.Count > 0;
 		bool canEditSettings = HasSettingsAccess && !_isActive;
 		bool canUseResetBuilding = HasResetBuildingAccess;
+		bool canUseTweaks = HasTweaksAccess;
+		if (!canUseTweaks && _pages.TryGetValue(MacroMode.Tools, out Panel? tweaksPage) && tweaksPage.Visible)
+		{
+			ShowPage(MacroMode.Dashboard);
+		}
 		_activeMode = (_isActive ? new MacroMode?(_activeModes.First()) : ((MacroMode?)null));
 		_headerStatus.SetTier(_licenseTier);
 		_sidebarDot.DotColor = (_isActive ? Palette.Green : GetTierColor(_licenseTier));
@@ -6471,6 +6492,16 @@ internal sealed class MainForm : Form
 					: "Settings are locked. Booster, Owner, or Dev unlocks settings; Discord role changes sync automatically.";
 				_toolTip.SetToolTip(navButton.Value, navButton.Value.AccessibleDescription);
 			}
+		}
+		if (_toolsTab != null)
+		{
+			_toolsTab.NavigationLocked = !canUseTweaks;
+			_toolsTab.Enabled = canUseTweaks;
+			_toolsTab.AccessibleDescription = canUseTweaks
+				? "Open Tweaks."
+				: "Tweaks are locked. Booster, Owner, or Dev is required.";
+			_toolTip.SetToolTip(_toolsTab, _toolsTab.AccessibleDescription);
+			_toolsTab.Invalidate();
 		}
 		foreach (Control bindingControl in _bindingControls)
 		{
@@ -6546,6 +6577,11 @@ internal sealed class MainForm : Form
 
 	private void ShowPage(MacroMode mode)
 	{
+		if (mode == MacroMode.Tools && !HasTweaksAccess)
+		{
+			ShowTweaksRankRequired();
+			return;
+		}
 		if (mode == MacroMode.ResetBuilding && !HasResetBuildingAccess)
 		{
 			ShowRankRequired();
