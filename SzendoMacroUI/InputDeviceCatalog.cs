@@ -136,6 +136,7 @@ internal static class InputDeviceCatalog
 		bool genericHidName = value.Contains("hid-compliant", StringComparison.Ordinal)
 			|| value.StartsWith("hid keyboard", StringComparison.Ordinal)
 			|| value.StartsWith("hid mouse", StringComparison.Ordinal)
+			|| value is "usb composite device" or "usb input device"
 			|| value is "hid keyboard device" or "hid mouse device" or "hid-compliant device";
 		if (genericHidName)
 		{
