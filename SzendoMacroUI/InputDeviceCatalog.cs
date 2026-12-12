@@ -113,7 +113,16 @@ internal static class InputDeviceCatalog
 		}
 
 		string? registryName = GetRegistryDeviceName(devicePath);
-		return IsUsableDeviceName(registryName, type) ? registryName : null;
+		if (IsUsableDeviceName(registryName, type))
+		{
+			return registryName;
+		}
+
+		// Raw-input HID paths often point at an interface whose registry entry is
+		// only "HID Keyboard Device". The parent USB enum entry still contains
+		// the manufacturer's real product name, so use that as a fallback.
+		string? parentName = GetParentUsbDeviceName(devicePath, type);
+		return IsUsableDeviceName(parentName, type) ? parentName : null;
 	}
 
 	private static bool IsUsableDeviceName(string? name, uint type)
@@ -227,6 +236,67 @@ internal static class InputDeviceCatalog
 		catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException or IOException or ArgumentException)
 		{
 			// Fall back to the generic HID label when Windows does not expose a PnP name.
+		}
+
+		return null;
+	}
+
+	private static string? GetParentUsbDeviceName(string devicePath, uint type)
+	{
+		try
+		{
+			string[] parts = devicePath.Split('#');
+			if (parts.Length < 2 || string.IsNullOrWhiteSpace(parts[1]))
+			{
+				return null;
+			}
+
+			string hardwareId = parts[1];
+			using RegistryKey? usbRoot = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB", writable: false);
+			if (usbRoot == null)
+			{
+				return null;
+			}
+
+			foreach (string vendorKeyName in usbRoot.GetSubKeyNames())
+			{
+				if (!vendorKeyName.StartsWith(hardwareId.Split('&')[0] + "&" + hardwareId.Split('&')[1], StringComparison.OrdinalIgnoreCase))
+				{
+					continue;
+				}
+
+				using RegistryKey? vendorKey = usbRoot.OpenSubKey(vendorKeyName, writable: false);
+				if (vendorKey == null)
+				{
+					continue;
+				}
+
+				foreach (string instanceName in vendorKey.GetSubKeyNames())
+				{
+					using RegistryKey? instance = vendorKey.OpenSubKey(instanceName, writable: false);
+					if (instance == null)
+					{
+						continue;
+					}
+
+					foreach (string property in new[] { "FriendlyName", "DeviceDesc" })
+					{
+						if (instance.GetValue(property) is string value)
+						{
+							int separator = value.LastIndexOf(';');
+							string name = (separator >= 0 ? value[(separator + 1)..] : value).Trim();
+							if (IsUsableDeviceName(name, type))
+							{
+								return name;
+							}
+						}
+					}
+				}
+			}
+		}
+		catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException or IOException or ArgumentException)
+		{
+			// The generic HID label remains the safe fallback.
 		}
 
 		return null;
