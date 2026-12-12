@@ -16,6 +16,16 @@ internal static class Program
 	[STAThread]
 	private static void Main(string[] args)
 	{
+		// Windows launches the installed executable with /uninstall from
+		// Installed Apps and the Start Menu shortcut. Handle that before the
+		// single-instance mutex, policy screen, or Discord gate so uninstall
+		// still works when the macro is already running.
+		if (args.Any(static arg => arg.Equals("/uninstall", StringComparison.OrdinalIgnoreCase)))
+		{
+			ApplicationConfiguration.Initialize();
+			InstalledUninstaller.Run();
+			return;
+		}
 		string devVersion = typeof(Program).Assembly.GetName().Version?.ToString(3) ?? "dev";
 		string mutexName = AppBuild.IsDeveloperBuild ? "Local\\SZENDO_SzendoMacro_Dev_" + devVersion : "Local\\SZENDO_SzendoMacro";
 		using Mutex instanceMutex = new Mutex(true, mutexName, out bool createdNew);
