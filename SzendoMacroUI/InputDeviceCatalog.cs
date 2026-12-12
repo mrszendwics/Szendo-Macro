@@ -81,7 +81,22 @@ internal static class InputDeviceCatalog
 				names.Add(categoryName.Trim());
 			}
 
-			return names.Count == 0 ? fallback + " not detected" : string.Join(" · ", names.Take(3));
+			if (names.Count == 0)
+			{
+				return fallback + " not detected";
+			}
+
+			// A single physical device can expose several HID interfaces. Show the
+			// best matching name for this row instead of mixing keyboard and mouse
+			// names together (for example, a keyboard's HID interface in the mouse row).
+			IEnumerable<string> preferred = type == RawMouse
+				? names.Where(name => name.Contains("mouse", StringComparison.OrdinalIgnoreCase)
+					|| name.Contains("trackpad", StringComparison.OrdinalIgnoreCase)
+					|| name.Contains("trackball", StringComparison.OrdinalIgnoreCase)
+					|| name.Contains("pointer", StringComparison.OrdinalIgnoreCase))
+				: names.Where(name => name.Contains("keyboard", StringComparison.OrdinalIgnoreCase)
+					|| name.Contains("keypad", StringComparison.OrdinalIgnoreCase));
+			return preferred.FirstOrDefault() ?? names.First();
 		}
 		catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or ExternalException or ArgumentException)
 		{
@@ -110,6 +125,8 @@ internal static class InputDeviceCatalog
 
 		string value = name.ToLowerInvariant();
 		bool genericHidName = value.Contains("hid-compliant", StringComparison.Ordinal)
+			|| value.StartsWith("hid keyboard", StringComparison.Ordinal)
+			|| value.StartsWith("hid mouse", StringComparison.Ordinal)
 			|| value is "hid keyboard device" or "hid mouse device" or "hid-compliant device";
 		if (genericHidName)
 		{
