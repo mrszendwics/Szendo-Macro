@@ -2539,13 +2539,13 @@ internal sealed class MainForm : Form
 		WatchDashboardBindSources(mode);
 		SettingsCheckBox selectForToggle = new SettingsCheckBox
 		{
-			Location = new Point(Math.Min(width - 24, 16 + TextRenderer.MeasureText(title, new Font(Palette.FontFamily, 8f, FontStyle.Bold)).Width + 8), 9),
-			Size = new Size(18, 18),
+			Location = new Point(Math.Min(width - 24, 16 + TextRenderer.MeasureText(title, new Font(Palette.FontFamily, 8f, FontStyle.Bold)).Width + 8), 8),
+			Size = new Size(20, 20),
 			AutoSize = false,
 			Text = string.Empty,
 			Checked = _selectedModes.Contains(mode),
 			ForeColor = Palette.Muted,
-			BackColor = Color.Transparent,
+			BackColor = Palette.Card,
 			Font = new Font(Palette.FontFamily, 6.5f, FontStyle.Bold),
 			AccessibleName = "Include " + title + " in Toggle All",
 			AccessibleDescription = "Check this box to include this macro when Toggle All is pressed."
@@ -2562,6 +2562,7 @@ internal sealed class MainForm : Form
 			if (!_applyingSettings) SaveSettings();
 		};
 		card.Controls.Add(selectForToggle);
+		selectForToggle.BringToFront();
 		_dashboardSelections[mode] = selectForToggle;
 		RoundedButton toggle = new RoundedButton { Location = new Point(14, height - 34), Size = new Size(width - 100, 26), Text = "START", FillColor = Palette.Green, HoverColor = Palette.GreenHover, TextColor = Color.FromArgb(5, 20, 8), Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold), CornerRadius = 6 };
 		toggle.Click += delegate { ToggleMacro(mode); };
