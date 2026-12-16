@@ -41,7 +41,7 @@ internal static class InputDeviceCatalog
 	[return: MarshalAs(UnmanagedType.Bool)]
 	private static extern bool GetHidProductString(SafeFileHandle device, IntPtr buffer, int bufferLength);
 
-	public static string GetKeyboardSummary() => GetSummary(RawKeyboard, "Keyboard");
+	public static string GetKeyboardSummary() => GetRegistryKnownDeviceName(RawKeyboard) ?? GetSummary(RawKeyboard, "Keyboard");
 
 	public static string GetMouseSummary() => GetSummary(RawMouse, "Mouse");
 
