@@ -1,5 +1,10 @@
 # Szendo Macro
 
+## Release builds
+
+- [PC build v2](./releases/Szendo%20Macro%20v2.exe)
+- [Controller build v1](./releases/Szendo%20Macro%20Controller%20v1.exe)
+
 Transparent source release for the Szendo Macro Windows desktop application.
 
 The repository is intentionally public so users can inspect the implementation, build it themselves, and verify downloaded releases against published SHA-256 checksums. The application is a Windows Forms/.NET 8 project and does not require the Discord bot to be running on the user's computer for rank verification.
