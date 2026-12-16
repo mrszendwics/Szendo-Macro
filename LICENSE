@@ -1,21 +1,55 @@
-MIT License
-
+SZENDO MACRO — PERSONAL USE LICENSE
 Copyright (c) 2026 Szendo Tweaks
 
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
+1. Grant of permission
 
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
+Subject to the terms below, Szendo Tweaks grants you a limited, non-exclusive,
+non-transferable, revocable permission to download and run an unmodified,
+officially distributed binary copy of Szendo Macro for your own personal use.
+
+2. Restrictions
+
+You may not, without prior written permission from Szendo Tweaks:
+
+* copy, mirror, republish, sell, rent, lease, sublicense or redistribute the
+  source code, binaries, installers, assets or documentation;
+* modify, translate, adapt, merge, repackage, decompile, disassemble or create
+  derivative works of the software;
+* remove or alter copyright notices, branding, attribution, integrity checks or
+  security/access controls;
+* upload any part of the software to another repository, file host, torrent,
+  social platform or third-party distribution channel; or
+* use the software to provide a commercial service or to distribute a competing
+  product.
+
+Viewing the public repository does not grant permission to copy, modify or
+redistribute the software. Any permission not expressly granted here is
+reserved by Szendo Tweaks.
+
+3. Termination
+
+This permission terminates automatically if you breach this license. On
+termination, you must stop using the software and delete all copies in your
+possession or control.
+
+4. Ownership
+
+The software and all associated intellectual-property rights remain the
+property of Szendo Tweaks or their respective licensors. This license does not
+transfer ownership or grant any trademark rights.
+
+5. Warranty and liability
 
 THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
+IMPLIED. TO THE MAXIMUM EXTENT PERMITTED BY APPLICABLE LAW, SZENDO TWEAKS IS
+NOT LIABLE FOR ANY INDIRECT, INCIDENTAL, SPECIAL OR CONSEQUENTIAL DAMAGES.
+
+6. General
+
+If any provision is held unenforceable, the remaining provisions remain in
+effect. This license is intended as a general source-available personal-use
+license and should be reviewed by a qualified lawyer for the jurisdictions in
+which you distribute the software.
+
+For written permission or licensing questions, contact Szendo Tweaks through
+the official project contact channel.
