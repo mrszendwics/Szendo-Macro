@@ -4,6 +4,10 @@ Transparent source release for the Szendo Macro Windows desktop application.
 
 The repository is intentionally public so users can inspect the implementation, build it themselves, and verify downloaded releases against published SHA-256 checksums. The application is a Windows Forms/.NET 8 project and does not require the Discord bot to be running on the user's computer for rank verification.
 
+## Running the setup
+
+The published setup is a self-contained Windows x64 build. On a supported Windows 10/11 x64 computer, users do not need to install .NET, the .NET Desktop Runtime, or a separate DirectX/XInput package. Controller input uses an XInput library already present in Windows when available; if controller support is unavailable, the keyboard and mouse features remain usable.
+
 ## What the app does
 
 - Provides configurable keyboard, mouse, and controller bindings for the supported macro modules.

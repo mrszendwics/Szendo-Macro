@@ -89,6 +89,12 @@ internal sealed class GamepadMonitor : IDisposable
 
 	private readonly Timer _timer;
 
+	private readonly XInputGetStateDelegate _getState;
+
+	private static readonly XInputGetStateDelegate? XInputGetState = ResolveXInputGetState();
+
+	private static IntPtr _xinputLibrary;
+
 	private readonly bool[] _connected = new bool[4];
 
 	private HashSet<TriggerBind> _pressed = new HashSet<TriggerBind>();
@@ -107,9 +113,10 @@ internal sealed class GamepadMonitor : IDisposable
 
 	public GamepadMonitor()
 	{
+		_getState = XInputGetState ?? throw new DllNotFoundException("Windows does not provide a compatible XInput library. Keyboard and mouse input can still be used; controller bindings are unavailable.");
 		_timer = new Timer(PollTimerTick, null, Timeout.Infinite, Timeout.Infinite);
 		XInputState state;
-		uint num = XInputGetState(0u, out state);
+		uint num = _getState(0u, out state);
 		if (num != 0 && num != 1167)
 		{
 			throw new Win32Exception((int)num);
@@ -170,7 +177,7 @@ internal sealed class GamepadMonitor : IDisposable
 				continue;
 			}
 			XInputState state;
-			uint num = XInputGetState((uint)i, out state);
+			uint num = _getState((uint)i, out state);
 			switch (num)
 			{
 			default:
@@ -230,6 +237,33 @@ internal sealed class GamepadMonitor : IDisposable
 		}
 	}
 
-	[DllImport("xinput1_4.dll")]
-	private static extern uint XInputGetState(uint userIndex, out XInputState state);
+	[UnmanagedFunctionPointer(CallingConvention.Winapi)]
+	private delegate uint XInputGetStateDelegate(uint userIndex, out XInputState state);
+
+	private static XInputGetStateDelegate? ResolveXInputGetState()
+	{
+		// Windows versions and some trimmed installations expose different
+		// XInput DLL versions. Try the in-box variants so users do not need to
+		// install a separate DirectX runtime just for controller polling.
+		foreach (string libraryName in new[] { "xinput1_4.dll", "xinput1_3.dll", "xinput9_1_0.dll" })
+		{
+			if (!NativeLibrary.TryLoad(libraryName, out IntPtr library))
+			{
+				continue;
+			}
+
+			try
+			{
+				IntPtr entryPoint = NativeLibrary.GetExport(library, "XInputGetState");
+				_xinputLibrary = library;
+				return Marshal.GetDelegateForFunctionPointer<XInputGetStateDelegate>(entryPoint);
+			}
+			catch (Exception exception) when (exception is EntryPointNotFoundException or ArgumentException)
+			{
+				NativeLibrary.Free(library);
+			}
+		}
+
+		return null;
+	}
 }
