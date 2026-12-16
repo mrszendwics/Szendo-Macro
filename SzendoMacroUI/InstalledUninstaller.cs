@@ -28,7 +28,16 @@ internal static class InstalledUninstaller
             ProductFolder)).TrimEnd(Path.DirectorySeparatorChar);
         string currentDirectory = Path.GetFullPath(AppContext.BaseDirectory).TrimEnd(Path.DirectorySeparatorChar);
 
-        if (!string.Equals(installDirectory, currentDirectory, StringComparison.OrdinalIgnoreCase))
+        // The uninstaller is intentionally limited to the per-user Programs
+        // folder, but use the actual running executable instead of assuming a
+        // fixed filename. This also handles versioned/renamed installed builds.
+        string currentExecutable = Path.GetFullPath(Environment.ProcessPath ??
+            Path.Combine(currentDirectory, "Szendo Macro.exe"));
+
+        if (!string.Equals(installDirectory, currentDirectory, StringComparison.OrdinalIgnoreCase)
+            || !currentDirectory.StartsWith(Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Programs") + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
         {
             MessageBox.Show("The uninstaller can only remove the registered Szendo Macro installation.",
                 "Uninstall blocked", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -43,7 +52,7 @@ internal static class InstalledUninstaller
 
         try
         {
-            ScheduleProgramRemoval(installDirectory);
+            ScheduleProgramRemoval(installDirectory, currentExecutable);
             RemoveShortcuts();
             RemoveRegistration();
 
@@ -57,27 +66,28 @@ internal static class InstalledUninstaller
         }
     }
 
-    private static void ScheduleProgramRemoval(string installDirectory)
+    private static void ScheduleProgramRemoval(string installDirectory, string currentExecutable)
     {
-        string appPath = Path.Combine(installDirectory, "Szendo Macro.exe");
-        if (!File.Exists(appPath))
+        if (!File.Exists(currentExecutable))
         {
-            throw new FileNotFoundException("The installed Szendo Macro executable was not found.", appPath);
+            throw new FileNotFoundException("The installed Szendo Macro executable was not found.", currentExecutable);
         }
 
-        if (!MoveFileEx(appPath, null, MoveFileDelayUntilReboot))
+        if (!MoveFileEx(currentExecutable, null, MoveFileDelayUntilReboot))
         {
             throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows could not schedule the running application for removal.");
         }
 
-        string[] entries = Directory.GetFileSystemEntries(installDirectory);
-        if (entries.Length == 1 && string.Equals(Path.GetFullPath(entries[0]), appPath, StringComparison.OrdinalIgnoreCase))
+        foreach (string file in Directory.GetFiles(installDirectory))
         {
-            if (!MoveFileEx(installDirectory, null, MoveFileDelayUntilReboot))
+            if (!string.Equals(Path.GetFullPath(file), currentExecutable, StringComparison.OrdinalIgnoreCase))
             {
-                throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows could not schedule the empty application folder for removal.");
+                MoveFileEx(file, null, MoveFileDelayUntilReboot);
             }
         }
+
+        // Windows removes the directory once the scheduled files are gone.
+        MoveFileEx(installDirectory, null, MoveFileDelayUntilReboot);
     }
 
     private static void RemoveShortcuts()
