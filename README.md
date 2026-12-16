@@ -3,9 +3,7 @@
 ## Release builds
 
 - [PC build v2](./releases/Szendo%20Macro%20v2.exe)
-- [Controller build v1](./releases/Szendo%20Macro%20Controller%20v1.exe)
 - [PC setup v2](./releases/Szendo%20Macro%20Setup%20v2.exe)
-- [Controller setup v1](./releases/Szendo%20Macro%20Controller%20Setup%20v1.exe)
 
 Transparent source release for the Szendo Macro Windows desktop application.
 
@@ -13,17 +11,11 @@ The repository is intentionally public so users can inspect the implementation, 
 
 ## Running the setup
 
-The published setup is a self-contained Windows x64 build. On a supported Windows 10/11 x64 computer, users do not need to install .NET, the .NET Desktop Runtime, or a separate DirectX/XInput package. The standard build keeps keyboard and mouse input lightweight; controller input is provided by the separate Controller build.
-
-## Controller build
-
-`Szendo Macro Controller` is a separate build for users who want controller buttons as macro triggers. It uses SDL3's normalized Gamepad API, so it supports the standard mappings exposed by Xbox/XInput, PlayStation, Nintendo Switch, DirectInput and many HID controllers: D-pad, A/B/X/Y, left/right bumpers, left/right stick clicks, left/right triggers, Start, and Back. A controller with no SDL3 gamepad mapping may still need a platform-specific mapping; it is not possible to promise support for every proprietary HID device. Its settings are kept in a separate `SZENDO Macro Controller` profile directory.
-
-The controller is an input trigger only. Windows XInput has no supported API for sending virtual controller button presses back to a game, so macro actions still emit the configured keyboard/mouse output. A virtual-gamepad driver would be a separate optional dependency and is not bundled.
+The published setup is a self-contained Windows x64 build. On a supported Windows 10/11 x64 computer, users do not need to install .NET or the .NET Desktop Runtime. The PC build is intentionally limited to keyboard and mouse input.
 
 ## What the app does
 
-- Provides configurable keyboard, mouse, and controller bindings for the supported macro modules.
+- Provides configurable keyboard and mouse bindings for the supported macro modules.
 - Uses Discord OAuth to check membership and roles when access verification is enabled.
 - Applies the highest matching role in this order: Owner, Dev, Booster, VIP, then Free.
 - Denies access for the configured banned role and shows an appeal message instead of the macro UI.
