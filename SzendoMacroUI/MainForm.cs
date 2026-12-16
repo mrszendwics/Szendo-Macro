@@ -4310,7 +4310,7 @@ internal sealed class MainForm : Form
 		_isCapturingBind = true;
 		try
 		{
-			using KeyCaptureForm keyCaptureForm = new KeyCaptureForm(title, allowGamepad: true);
+			using KeyCaptureForm keyCaptureForm = new KeyCaptureForm(title, allowGamepad: AppBuild.IsControllerBuild);
 			if (keyCaptureForm.ShowDialog(this) == DialogResult.OK)
 			{
 				if (keyCaptureForm.ClearRequested)
@@ -5619,6 +5619,10 @@ internal sealed class MainForm : Form
 		{
 			return false;
 		}
+		if (!AppBuild.IsControllerBuild)
+		{
+			return true;
+		}
 		if (_gamepadMonitor != null)
 		{
 			return true;
@@ -5641,6 +5645,10 @@ internal sealed class MainForm : Form
 
 	private void EnsureDashboardGamepadMonitor()
 	{
+		if (!AppBuild.IsControllerBuild)
+		{
+			return;
+		}
 		if (_gamepadMonitor != null)
 		{
 			return;
