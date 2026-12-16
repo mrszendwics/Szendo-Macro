@@ -83,7 +83,21 @@ internal static class InputDeviceCatalog
 
 			if (names.Count == 0)
 			{
+				string? registryKnownName = GetRegistryKnownDeviceName(type);
+				if (!string.IsNullOrWhiteSpace(registryKnownName))
+				{
+					return registryKnownName;
+				}
 				return fallback + " not detected";
+			}
+
+			if (type == RawKeyboard && names.All(name => name.StartsWith("HID", StringComparison.OrdinalIgnoreCase)))
+			{
+				string? registryKnownName = GetRegistryKnownDeviceName(type);
+				if (!string.IsNullOrWhiteSpace(registryKnownName))
+				{
+					return registryKnownName;
+				}
 			}
 
 			// A single physical device can expose several HID interfaces. Show the
@@ -144,6 +158,34 @@ internal static class InputDeviceCatalog
 		if (id.Contains("VID_1038&PID_1626", StringComparison.Ordinal))
 		{
 			return "SteelSeries Apex Pro Mini Wireless";
+		}
+
+		return null;
+	}
+
+	private static string? GetRegistryKnownDeviceName(uint type)
+	{
+		if (type != RawKeyboard)
+		{
+			return null;
+		}
+
+		try
+		{
+			using RegistryKey? hidRoot = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\HID", writable: false);
+			if (hidRoot == null)
+			{
+				return null;
+			}
+
+			if (hidRoot.GetSubKeyNames().Any(name => name.StartsWith("VID_1038&PID_1626", StringComparison.OrdinalIgnoreCase)))
+			{
+				return "SteelSeries Apex Pro Mini Wireless";
+			}
+		}
+		catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+		{
+			// Keep the generic HID fallback when the device registry cannot be read.
 		}
 
 		return null;
