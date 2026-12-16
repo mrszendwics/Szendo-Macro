@@ -33,6 +33,10 @@
 		<AssemblyVersion>1.5.90.0</AssemblyVersion>
 		<FileVersion>1.5.90.0</FileVersion>
   </PropertyGroup>
+  <ItemGroup Condition="'$(SzendoControllerBuild)' == 'true'">
+    <PackageReference Include="SDL3-CS" Version="3.4.20" />
+    <PackageReference Include="SDL3-CS.Windows" Version="3.4.20" />
+  </ItemGroup>
   <ItemGroup>
     <Compile Remove="artifacts\**" />
     <EmbeddedResource Remove="artifacts\**" />

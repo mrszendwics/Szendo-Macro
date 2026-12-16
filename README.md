@@ -6,11 +6,11 @@ The repository is intentionally public so users can inspect the implementation, 
 
 ## Running the setup
 
-The published setup is a self-contained Windows x64 build. On a supported Windows 10/11 x64 computer, users do not need to install .NET, the .NET Desktop Runtime, or a separate DirectX/XInput package. Controller input uses an XInput library already present in Windows when available; if controller support is unavailable, the keyboard and mouse features remain usable.
+The published setup is a self-contained Windows x64 build. On a supported Windows 10/11 x64 computer, users do not need to install .NET, the .NET Desktop Runtime, or a separate DirectX/XInput package. The standard build keeps keyboard and mouse input lightweight; controller input is provided by the separate Controller build.
 
 ## Controller build
 
-`Szendo Macro Controller` is a separate build for users who want controller buttons as macro triggers. It detects the XInput controls exposed by Windows: D-pad, A/B/X/Y, left/right bumpers, left/right stick clicks, left/right triggers, Start, and Back. Its settings are kept in a separate `SZENDO Macro Controller` profile directory.
+`Szendo Macro Controller` is a separate build for users who want controller buttons as macro triggers. It uses SDL3's normalized Gamepad API, so it supports the standard mappings exposed by Xbox/XInput, PlayStation, Nintendo Switch, DirectInput and many HID controllers: D-pad, A/B/X/Y, left/right bumpers, left/right stick clicks, left/right triggers, Start, and Back. A controller with no SDL3 gamepad mapping may still need a platform-specific mapping; it is not possible to promise support for every proprietary HID device. Its settings are kept in a separate `SZENDO Macro Controller` profile directory.
 
 The controller is an input trigger only. Windows XInput has no supported API for sending virtual controller button presses back to a game, so macro actions still emit the configured keyboard/mouse output. A virtual-gamepad driver would be a separate optional dependency and is not bundled.
 

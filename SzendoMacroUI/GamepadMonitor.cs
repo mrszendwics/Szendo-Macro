@@ -4,6 +4,9 @@ using System.ComponentModel;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
+#if SZENDO_CONTROLLER_BUILD
+using SDL3;
+#endif
 
 namespace SzendoMacroUI;
 
@@ -89,7 +92,7 @@ internal sealed class GamepadMonitor : IDisposable
 
 	private readonly Timer _timer;
 
-	private readonly XInputGetStateDelegate _getState;
+	private readonly XInputGetStateDelegate? _getState;
 
 	private static readonly XInputGetStateDelegate? XInputGetState = ResolveXInputGetState();
 
@@ -107,20 +110,35 @@ internal sealed class GamepadMonitor : IDisposable
 
 	private int _polling;
 
+#if SZENDO_CONTROLLER_BUILD
+	private readonly Dictionary<uint, IntPtr> _sdlPads = new();
+	private readonly Dictionary<uint, int> _sdlSlots = new();
+	private bool _sdlInitialized;
+#endif
+
 	public event Action<TriggerBind, bool>? InputChanged;
 
 	public event Action<Exception>? Failed;
 
 	public GamepadMonitor()
 	{
-		_getState = XInputGetState ?? throw new DllNotFoundException("Windows does not provide a compatible XInput library. Keyboard and mouse input can still be used; controller bindings are unavailable.");
 		_timer = new Timer(PollTimerTick, null, Timeout.Infinite, Timeout.Infinite);
+	#if SZENDO_CONTROLLER_BUILD
+		if (!SDL.Init(SDL.InitFlags.Gamepad))
+		{
+			throw new DllNotFoundException("SDL3 could not initialize its gamepad backend.");
+		}
+		_sdlInitialized = true;
+		_getState = null;
+	#else
+		_getState = XInputGetState ?? throw new DllNotFoundException("Windows does not provide a compatible XInput library. Keyboard and mouse input can still be used; controller bindings are unavailable.");
 		XInputState state;
 		uint num = _getState(0u, out state);
 		if (num != 0 && num != 1167)
 		{
 			throw new Win32Exception((int)num);
 		}
+	#endif
 	}
 
 	public void Start()
@@ -168,6 +186,10 @@ internal sealed class GamepadMonitor : IDisposable
 
 	private void Poll(bool notify)
 	{
+#if SZENDO_CONTROLLER_BUILD
+		PollSdl(notify);
+		return;
+#else
 		HashSet<TriggerBind> hashSet = new HashSet<TriggerBind>();
 		bool anyControllerConnected = _connected.Any(static connected => connected);
 		for (int i = 0; i < 4; i++)
@@ -177,7 +199,7 @@ internal sealed class GamepadMonitor : IDisposable
 				continue;
 			}
 			XInputState state;
-			uint num = _getState((uint)i, out state);
+			uint num = _getState!((uint)i, out state);
 			switch (num)
 			{
 			default:
@@ -226,7 +248,73 @@ internal sealed class GamepadMonitor : IDisposable
 			}
 		}
 		_pressed = hashSet;
+#endif
 	}
+
+#if SZENDO_CONTROLLER_BUILD
+	private void PollSdl(bool notify)
+	{
+		SDL.PumpEvents();
+		HashSet<TriggerBind> current = new();
+		int count;
+		uint[] ids = SDL.GetGamepads(out count) ?? Array.Empty<uint>();
+		HashSet<uint> present = ids.Take(Math.Min(count, ids.Length)).ToHashSet();
+		foreach (uint id in present)
+		{
+			if (!_sdlPads.TryGetValue(id, out IntPtr pad) || pad == IntPtr.Zero)
+			{
+				pad = SDL.OpenGamepad(id);
+				if (pad == IntPtr.Zero) continue;
+				_sdlPads[id] = pad;
+				if (!_sdlSlots.ContainsKey(id)) _sdlSlots[id] = NextSlot();
+			}
+			int slot = _sdlSlots[id];
+			foreach ((SDL.GamepadButton source, GamepadButton target) in SdlButtons)
+			{
+				if (SDL.GetGamepadButton(pad, source)) current.Add(TriggerBind.Gamepad(slot, target));
+			}
+			if (SDL.GetGamepadAxis(pad, SDL.GamepadAxis.LeftTrigger) >= 8000) current.Add(TriggerBind.Gamepad(slot, GamepadButton.LeftTrigger));
+			if (SDL.GetGamepadAxis(pad, SDL.GamepadAxis.RightTrigger) >= 8000) current.Add(TriggerBind.Gamepad(slot, GamepadButton.RightTrigger));
+		}
+		foreach (uint id in _sdlPads.Keys.Where(id => !present.Contains(id)).ToArray())
+		{
+			SDL.CloseGamepad(_sdlPads[id]);
+			_sdlPads.Remove(id);
+		}
+		_pollIntervalMs = current.Count > 0 || present.Count > 0 ? ActivePollIntervalMs : IdlePollIntervalMs;
+		if (notify)
+		{
+			foreach (TriggerBind bind in _pressed.Except(current)) InputChanged?.Invoke(bind, false);
+			foreach (TriggerBind bind in current.Except(_pressed)) InputChanged?.Invoke(bind, true);
+		}
+		_pressed = current;
+	}
+
+	private int NextSlot()
+	{
+		int slot = 0;
+		while (_sdlSlots.Values.Contains(slot)) slot++;
+		return slot;
+	}
+
+	private static readonly (SDL.GamepadButton Source, GamepadButton Target)[] SdlButtons =
+	{
+		(SDL.GamepadButton.DPadUp, GamepadButton.DpadUp),
+		(SDL.GamepadButton.DPadDown, GamepadButton.DpadDown),
+		(SDL.GamepadButton.DPadLeft, GamepadButton.DpadLeft),
+		(SDL.GamepadButton.DPadRight, GamepadButton.DpadRight),
+		(SDL.GamepadButton.Start, GamepadButton.Start),
+		(SDL.GamepadButton.Back, GamepadButton.Back),
+		(SDL.GamepadButton.LeftStick, GamepadButton.LeftStick),
+		(SDL.GamepadButton.RightStick, GamepadButton.RightStick),
+		(SDL.GamepadButton.LeftShoulder, GamepadButton.LeftBumper),
+		(SDL.GamepadButton.RightShoulder, GamepadButton.RightBumper),
+		(SDL.GamepadButton.South, GamepadButton.A),
+		(SDL.GamepadButton.East, GamepadButton.B),
+		(SDL.GamepadButton.West, GamepadButton.X),
+		(SDL.GamepadButton.North, GamepadButton.Y)
+	};
+#endif
 
 	public void Dispose()
 	{
@@ -234,6 +322,15 @@ internal sealed class GamepadMonitor : IDisposable
 		{
 			_disposed = true;
 			_timer.Dispose();
+#if SZENDO_CONTROLLER_BUILD
+			foreach (IntPtr pad in _sdlPads.Values) SDL.CloseGamepad(pad);
+			_sdlPads.Clear();
+			if (_sdlInitialized)
+			{
+				SDL.QuitSubSystem(SDL.InitFlags.Gamepad);
+				_sdlInitialized = false;
+			}
+#endif
 		}
 	}
 
