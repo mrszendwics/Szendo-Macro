@@ -120,6 +120,22 @@ internal sealed class GamepadMonitor : IDisposable
 
 	public event Action<Exception>? Failed;
 
+#if SZENDO_CONTROLLER_BUILD
+	public string ConnectedControllerNames
+	{
+		get
+		{
+			string[] names = _sdlPads.Values
+				.Select(SDL.GetGamepadName)
+				.Where(name => !string.IsNullOrWhiteSpace(name))
+				.Select(name => name!)
+				.Distinct(StringComparer.OrdinalIgnoreCase)
+				.ToArray();
+			return names.Length == 0 ? "No controller detected" : string.Join(" · ", names);
+		}
+	}
+#endif
+
 	public GamepadMonitor()
 	{
 		_timer = new Timer(PollTimerTick, null, Timeout.Infinite, Timeout.Infinite);

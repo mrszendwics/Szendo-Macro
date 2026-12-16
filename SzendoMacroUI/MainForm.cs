@@ -1913,8 +1913,13 @@ internal sealed class MainForm : Form
 		AddDashboardMouseKeycap(mouse, Keys.XButton2, "X2", new Point(8, 161), new Size(30, 30));
 		keyboard.Controls.Add(mouse);
 		RoundedPanel deviceStatus = MakeCard(322, 438, 696, 70, Palette.Card);
+	#if SZENDO_CONTROLLER_BUILD
+		_dashboardKeyboardValue = AddDashboardStatusLine(deviceStatus, "CONTROLLER", "Waiting for controller…", 18);
+		_dashboardMouseValue = null;
+	#else
 		_dashboardKeyboardValue = AddDashboardStatusLine(deviceStatus, "KEYBOARD", InputDeviceCatalog.GetKeyboardSummary(), 5);
 		_dashboardMouseValue = AddDashboardStatusLine(deviceStatus, "MOUSE", InputDeviceCatalog.GetMouseSummary(), 34);
+	#endif
 		page.Controls.Add(keyboard);
 		page.Controls.Add(deviceStatus);
 
@@ -5638,6 +5643,7 @@ internal sealed class MainForm : Form
 			_gamepadMonitor.InputChanged += OnGamepadInputChanged;
 			_gamepadMonitor.Failed += OnGamepadMonitorFailure;
 			_gamepadMonitor.Start();
+			RefreshControllerDeviceLabel();
 			return true;
 		}
 		catch (Exception ex) when (((ex is Win32Exception || ex is DllNotFoundException || ex is EntryPointNotFoundException) ? 1 : 0) != 0)
@@ -5665,6 +5671,7 @@ internal sealed class MainForm : Form
 			_gamepadMonitor.InputChanged += OnGamepadInputChanged;
 			_gamepadMonitor.Failed += OnGamepadMonitorFailure;
 			_gamepadMonitor.Start();
+			RefreshControllerDeviceLabel();
 		}
 		catch (Exception exception) when (exception is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
 		{
@@ -5697,6 +5704,16 @@ internal sealed class MainForm : Form
 	{
 		ReleaseKeyboardHook();
 		ReleaseGamepadMonitor();
+	}
+
+	private void RefreshControllerDeviceLabel()
+	{
+#if SZENDO_CONTROLLER_BUILD
+		if (_dashboardKeyboardValue != null && _gamepadMonitor != null)
+		{
+			_dashboardKeyboardValue.Text = _gamepadMonitor.ConnectedControllerNames;
+		}
+#endif
 	}
 
 	private void ReleaseKeyboardHook()
