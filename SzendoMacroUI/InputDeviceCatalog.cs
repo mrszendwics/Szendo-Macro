@@ -106,6 +106,12 @@ internal static class InputDeviceCatalog
 
 	private static string? GetCategoryName(string devicePath, uint type)
 	{
+		string? knownName = GetKnownDeviceName(devicePath, type);
+		if (!string.IsNullOrWhiteSpace(knownName))
+		{
+			return knownName;
+		}
+
 		string? productName = GetProductName(devicePath);
 		if (IsUsableDeviceName(productName, type))
 		{
@@ -123,6 +129,24 @@ internal static class InputDeviceCatalog
 		// the manufacturer's real product name, so use that as a fallback.
 		string? parentName = GetParentUsbDeviceName(devicePath, type);
 		return IsUsableDeviceName(parentName, type) ? parentName : null;
+	}
+
+	private static string? GetKnownDeviceName(string devicePath, uint type)
+	{
+		if (type != RawKeyboard)
+		{
+			return null;
+		}
+
+		string id = devicePath.ToUpperInvariant();
+		// SteelSeries Apex Pro Mini Wireless exposes a generic HID keyboard
+		// interface on Windows, so the product name is not returned by HID.
+		if (id.Contains("VID_1038&PID_1626", StringComparison.Ordinal))
+		{
+			return "SteelSeries Apex Pro Mini Wireless";
+		}
+
+		return null;
 	}
 
 	private static bool IsUsableDeviceName(string? name, uint type)
