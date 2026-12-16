@@ -121,6 +121,10 @@ internal sealed class GamepadMonitor : IDisposable
 	public event Action<Exception>? Failed;
 
 #if SZENDO_CONTROLLER_BUILD
+	public event Action? DevicesChanged;
+#endif
+
+#if SZENDO_CONTROLLER_BUILD
 	public string ConnectedControllerNames
 	{
 		get
@@ -272,6 +276,7 @@ internal sealed class GamepadMonitor : IDisposable
 	{
 		SDL.PumpEvents();
 		HashSet<TriggerBind> current = new();
+		HashSet<uint> previousIds = _sdlPads.Keys.ToHashSet();
 		int count;
 		uint[] ids = SDL.GetGamepads(out count) ?? Array.Empty<uint>();
 		HashSet<uint> present = ids.Take(Math.Min(count, ids.Length)).ToHashSet();
@@ -297,6 +302,7 @@ internal sealed class GamepadMonitor : IDisposable
 			SDL.CloseGamepad(_sdlPads[id]);
 			_sdlPads.Remove(id);
 		}
+		if (!previousIds.SetEquals(_sdlPads.Keys)) DevicesChanged?.Invoke();
 		_pollIntervalMs = current.Count > 0 || present.Count > 0 ? ActivePollIntervalMs : IdlePollIntervalMs;
 		if (notify)
 		{

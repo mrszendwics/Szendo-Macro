@@ -5642,6 +5642,9 @@ internal sealed class MainForm : Form
 			_gamepadMonitor = new GamepadMonitor();
 			_gamepadMonitor.InputChanged += OnGamepadInputChanged;
 			_gamepadMonitor.Failed += OnGamepadMonitorFailure;
+#if SZENDO_CONTROLLER_BUILD
+			_gamepadMonitor.DevicesChanged += RefreshControllerDeviceLabel;
+#endif
 			_gamepadMonitor.Start();
 			RefreshControllerDeviceLabel();
 			return true;
@@ -5670,6 +5673,9 @@ internal sealed class MainForm : Form
 			_gamepadMonitor = new GamepadMonitor();
 			_gamepadMonitor.InputChanged += OnGamepadInputChanged;
 			_gamepadMonitor.Failed += OnGamepadMonitorFailure;
+#if SZENDO_CONTROLLER_BUILD
+			_gamepadMonitor.DevicesChanged += RefreshControllerDeviceLabel;
+#endif
 			_gamepadMonitor.Start();
 			RefreshControllerDeviceLabel();
 		}
@@ -5709,6 +5715,11 @@ internal sealed class MainForm : Form
 	private void RefreshControllerDeviceLabel()
 	{
 #if SZENDO_CONTROLLER_BUILD
+		if (InvokeRequired)
+		{
+			try { BeginInvoke(new Action(RefreshControllerDeviceLabel)); } catch (InvalidOperationException) { }
+			return;
+		}
 		if (_dashboardKeyboardValue != null && _gamepadMonitor != null)
 		{
 			_dashboardKeyboardValue.Text = _gamepadMonitor.ConnectedControllerNames;
@@ -5733,6 +5744,9 @@ internal sealed class MainForm : Form
 		{
 			_gamepadMonitor.InputChanged -= OnGamepadInputChanged;
 			_gamepadMonitor.Failed -= OnGamepadMonitorFailure;
+#if SZENDO_CONTROLLER_BUILD
+			_gamepadMonitor.DevicesChanged -= RefreshControllerDeviceLabel;
+#endif
 			_gamepadMonitor.Dispose();
 			_gamepadMonitor = null;
 		}
