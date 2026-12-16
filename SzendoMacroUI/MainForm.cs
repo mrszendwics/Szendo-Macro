@@ -532,13 +532,17 @@ internal sealed class MainForm : Form
 
 	private const int HalfCardWidth = 462;
 
-	private bool HasSettingsAccess => AppBuild.IsDeveloperBuild || _licenseTier is LicenseTier.Owner or LicenseTier.Booster or LicenseTier.Dev;
+	private bool HasFullRoleAccess => DiscordMembershipGate.HasFullAccessRole;
+
+	private bool HasSettingsAccess => AppBuild.IsDeveloperBuild || HasFullRoleAccess || _licenseTier is LicenseTier.Owner or LicenseTier.Booster or LicenseTier.Dev;
 
 	// Tweaks can change Windows settings and therefore require the elevated
 	// ranks. VIP and Free users keep the tab visible, but it stays locked.
-	private bool HasTweaksAccess => AppBuild.IsDeveloperBuild || _licenseTier is LicenseTier.Owner or LicenseTier.Booster or LicenseTier.Dev;
+	private bool HasTweaksAccess => AppBuild.IsDeveloperBuild || HasFullRoleAccess || _licenseTier is LicenseTier.Owner or LicenseTier.Booster or LicenseTier.Dev;
 
-	private bool HasResetBuildingAccess => AppBuild.IsDeveloperBuild || _licenseTier != LicenseTier.None;
+	private bool HasResetBuildingAccess => AppBuild.IsDeveloperBuild || HasFullRoleAccess || DiscordMembershipGate.HasResetBuildingRole || _licenseTier != LicenseTier.None;
+
+	private bool HasDoubleEditAccess => AppBuild.IsDeveloperBuild || HasFullRoleAccess || _licenseTier is LicenseTier.Owner or LicenseTier.Booster or LicenseTier.Dev;
 
 	protected override CreateParams CreateParams
 	{
@@ -1801,7 +1805,8 @@ internal sealed class MainForm : Form
 			{
 				Checked = _selectedModes.Contains(mode),
 				CheckOnClick = true,
-				Enabled = mode != MacroMode.ResetBuilding || HasResetBuildingAccess
+				Enabled = (mode != MacroMode.ResetBuilding || HasResetBuildingAccess)
+					&& (mode != MacroMode.DoubleEdit || HasDoubleEditAccess)
 			};
 			item.Click += delegate
 			{
@@ -5529,6 +5534,7 @@ internal sealed class MainForm : Form
 	{
 		List<MacroMode> list = _selectedModes.Where(_navButtons.ContainsKey)
 			.Where(mode => mode != MacroMode.ResetBuilding || HasResetBuildingAccess)
+			.Where(mode => mode != MacroMode.DoubleEdit || HasDoubleEditAccess)
 			.ToList();
 		if (list.Count == 0)
 		{
@@ -5814,6 +5820,11 @@ internal sealed class MainForm : Form
 			return;
 		}
 		if (mode == MacroMode.ResetBuilding && !HasResetBuildingAccess)
+		{
+			ShowRankRequired();
+			return;
+		}
+		if (mode == MacroMode.DoubleEdit && !HasDoubleEditAccess)
 		{
 			ShowRankRequired();
 			return;
@@ -6503,7 +6514,8 @@ internal sealed class MainForm : Form
 		foreach (KeyValuePair<MacroMode, RoundedButton> startButton in _startButtons)
 		{
 			bool flag2 = _activeModes.Contains(startButton.Key);
-			bool modeAvailable = startButton.Key != MacroMode.ResetBuilding || canUseResetBuilding;
+			bool modeAvailable = (startButton.Key != MacroMode.ResetBuilding || canUseResetBuilding)
+				&& (startButton.Key != MacroMode.DoubleEdit || HasDoubleEditAccess);
 			startButton.Value.Text = (!modeAvailable && !flag2) ? "RANK REQUIRED" : (flag2 ? "STOP MACRO" : "START MACRO");
 			startButton.Value.Enabled = modeAvailable || flag2;
 			startButton.Value.FillColor = (flag2 ? Palette.GreenHover : Palette.Green);
@@ -6515,7 +6527,8 @@ internal sealed class MainForm : Form
 		foreach (KeyValuePair<MacroMode, RoundedButton> dashboardToggle in _dashboardToggles)
 		{
 			bool active = _activeModes.Contains(dashboardToggle.Key);
-			bool available = dashboardToggle.Key != MacroMode.ResetBuilding || canUseResetBuilding;
+			bool available = (dashboardToggle.Key != MacroMode.ResetBuilding || canUseResetBuilding)
+				&& (dashboardToggle.Key != MacroMode.DoubleEdit || HasDoubleEditAccess);
 			dashboardToggle.Value.Text = active ? "STOP" : available ? "START" : "LOCKED";
 			dashboardToggle.Value.Enabled = active || available;
 			dashboardToggle.Value.FillColor = active ? Palette.GreenHover : Palette.Green;
@@ -6530,7 +6543,8 @@ internal sealed class MainForm : Form
 		}
 		foreach (KeyValuePair<MacroMode, RoundedButton> navButton in _navButtons)
 		{
-			bool modeAvailable = navButton.Key != MacroMode.ResetBuilding || canUseResetBuilding;
+			bool modeAvailable = (navButton.Key != MacroMode.ResetBuilding || canUseResetBuilding)
+				&& (navButton.Key != MacroMode.DoubleEdit || HasDoubleEditAccess);
 			navButton.Value.SelectionEnabled = !_isActive && modeAvailable;
 			navButton.Value.Enabled = modeAvailable;
 			if (navButton.Key == MacroMode.ResetBuilding)
@@ -6540,6 +6554,14 @@ internal sealed class MainForm : Form
 				navButton.Value.AccessibleDescription = canUseResetBuilding
 					? "Open Reset Building."
 					: "Locked. An active VIP, Booster, Owner, or Dev rank is required.";
+				_toolTip.SetToolTip(navButton.Value, navButton.Value.AccessibleDescription);
+			}
+			else if (navButton.Key == MacroMode.DoubleEdit)
+			{
+				navButton.Value.NavigationLocked = !HasDoubleEditAccess;
+				navButton.Value.AccessibleDescription = HasDoubleEditAccess
+					? "Open Double Edit."
+					: "Double Edit is locked. Booster, Owner, Dev, Beta Tester, Sr Mod, or Admin is required.";
 				_toolTip.SetToolTip(navButton.Value, navButton.Value.AccessibleDescription);
 			}
 			else if (navButton.Key == MacroMode.Settings)
@@ -6642,6 +6664,11 @@ internal sealed class MainForm : Form
 			return;
 		}
 		if (mode == MacroMode.ResetBuilding && !HasResetBuildingAccess)
+		{
+			ShowRankRequired();
+			return;
+		}
+		if (mode == MacroMode.DoubleEdit && !HasDoubleEditAccess)
 		{
 			ShowRankRequired();
 			return;

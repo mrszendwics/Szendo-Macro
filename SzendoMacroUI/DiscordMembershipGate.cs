@@ -26,6 +26,10 @@ internal static class DiscordMembershipGate
 	private const string DevRoleId = "1570833125930442862";
 	private const string SzendoSoldiersRoleId = "1467932970005430481";
 	private const string BannedRetardRoleId = "1571981264909504542";
+	private const string BetaTesterRoleId = "1582807156888174603";
+	private const string HelperRoleId = "1571907418634457128";
+	private const string SrModRoleId = "1489235285509279766";
+	private const string AdminRoleId = "1582519260780175440";
 	private const string InviteUrl = "https://discord.gg/R2vZdDBmS4";
 	private const string RedirectUri = "http://127.0.0.1:43829/callback";
 	private const int RedirectPort = 43829;
@@ -44,6 +48,8 @@ internal static class DiscordMembershipGate
 
 	public static bool IsMember => _isMember;
 	public static LicenseTier CurrentRank => _currentRank;
+	public static bool HasFullAccessRole { get; private set; }
+	public static bool HasResetBuildingRole { get; private set; }
 
 	public static bool EnsureMemberAtStartup()
 	{
@@ -101,6 +107,11 @@ internal static class DiscordMembershipGate
 			// A denial is authoritative. Never leave a previously granted rank active
 			// after the server reports a ban, lost membership, or another denial.
 			_currentRank = result.Allowed ? result.Rank : LicenseTier.None;
+			if (!result.Allowed)
+			{
+				HasFullAccessRole = false;
+				HasResetBuildingRole = false;
+			}
 			_lastCheck = DateTimeOffset.UtcNow;
 			return result.Allowed;
 		}
@@ -143,6 +154,10 @@ internal static class DiscordMembershipGate
 		{
 			return new DeviceAccessResult(false, "You have been banned from Szendo Macro. You can appeal here: " + InviteUrl, LicenseTier.None);
 		}
+		HasFullAccessRole = roleIds.Contains(BetaTesterRoleId)
+			|| roleIds.Contains(SrModRoleId)
+			|| roleIds.Contains(AdminRoleId);
+		HasResetBuildingRole = roleIds.Contains(HelperRoleId);
 		_ = SzendoSoldiersRoleId;
 		LicenseTier rank = roleIds.Contains(OwnerRoleId) ? LicenseTier.Owner
 			: roleIds.Contains(DevRoleId) ? LicenseTier.Dev
@@ -163,6 +178,8 @@ internal static class DiscordMembershipGate
 	{
 		_isMember = false;
 		_currentRank = LicenseTier.None;
+		HasFullAccessRole = false;
+		HasResetBuildingRole = false;
 	}
 
 	public static void ShowJoinPrompt(IWin32Window? owner)
