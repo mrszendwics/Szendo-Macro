@@ -4,6 +4,8 @@
 
 - [PC build v2](./releases/Szendo%20Macro%20v2.exe)
 - [Controller build v1](./releases/Szendo%20Macro%20Controller%20v1.exe)
+- [PC setup v2](./releases/Szendo%20Macro%20Setup%20v2.exe)
+- [Controller setup v1](./releases/Szendo%20Macro%20Controller%20Setup%20v1.exe)
 
 Transparent source release for the Szendo Macro Windows desktop application.
 
