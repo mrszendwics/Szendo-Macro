@@ -2539,7 +2539,10 @@ internal sealed class MainForm : Form
 		WatchDashboardBindSources(mode);
 		SettingsCheckBox selectForToggle = new SettingsCheckBox
 		{
-			Location = new Point(Math.Min(width - 24, 16 + TextRenderer.MeasureText(title, new Font(Palette.FontFamily, 8f, FontStyle.Bold)).Width + 8), 8),
+			// Keep the selector in a fixed, visible spot at the right of the title.
+			// The previous text-width based position could place it under/behind the title
+			// on narrow cards, making Toggle All selection look unavailable.
+			Location = new Point(width - 28, 7),
 			Size = new Size(20, 20),
 			AutoSize = false,
 			Text = string.Empty,
