@@ -26,6 +26,13 @@
 		<AssemblyVersion>1.5.90.0</AssemblyVersion>
 		<FileVersion>1.5.90.0</FileVersion>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(SzendoControllerBuild)' == 'true'">
+    <DefineConstants>$(DefineConstants);SZENDO_CONTROLLER_BUILD</DefineConstants>
+    <AssemblyName>Szendo Macro Controller</AssemblyName>
+		<Version>1.5.90-controller</Version>
+		<AssemblyVersion>1.5.90.0</AssemblyVersion>
+		<FileVersion>1.5.90.0</FileVersion>
+  </PropertyGroup>
   <ItemGroup>
     <None Remove="SzendoMacroUI.SZENDO_Logo.png" />
     <EmbeddedResource Include="SzendoMacroUI.SZENDO_Logo.png" LogicalName="SzendoMacroUI.SZENDO_Logo.png" />

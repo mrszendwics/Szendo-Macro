@@ -8,6 +8,12 @@ The repository is intentionally public so users can inspect the implementation, 
 
 The published setup is a self-contained Windows x64 build. On a supported Windows 10/11 x64 computer, users do not need to install .NET, the .NET Desktop Runtime, or a separate DirectX/XInput package. Controller input uses an XInput library already present in Windows when available; if controller support is unavailable, the keyboard and mouse features remain usable.
 
+## Controller build
+
+`Szendo Macro Controller` is a separate build for users who want controller buttons as macro triggers. It detects the XInput controls exposed by Windows: D-pad, A/B/X/Y, left/right bumpers, left/right stick clicks, left/right triggers, Start, and Back. Its settings are kept in a separate `SZENDO Macro Controller` profile directory.
+
+The controller is an input trigger only. Windows XInput has no supported API for sending virtual controller button presses back to a game, so macro actions still emit the configured keyboard/mouse output. A virtual-gamepad driver would be a separate optional dependency and is not bundled.
+
 ## What the app does
 
 - Provides configurable keyboard, mouse, and controller bindings for the supported macro modules.
