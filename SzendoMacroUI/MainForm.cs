@@ -235,6 +235,7 @@ internal sealed class MainForm : Form
 
 	private readonly Dictionary<MacroMode, Panel> _pages = new Dictionary<MacroMode, Panel>();
 	private readonly Dictionary<MacroMode, RoundedButton> _dashboardToggles = new Dictionary<MacroMode, RoundedButton>();
+	private readonly Dictionary<MacroMode, SettingsCheckBox> _dashboardSelections = new Dictionary<MacroMode, SettingsCheckBox>();
 	private readonly Dictionary<MacroMode, Label> _dashboardBindLabels = new Dictionary<MacroMode, Label>();
 	private RoundedButton? _dashboardTab;
 	private RoundedButton? _editTab;
@@ -1825,6 +1826,10 @@ internal sealed class MainForm : Form
 			{
 				_selectedModes.Remove(mode);
 			}
+			if (_dashboardSelections.TryGetValue(mode, out SettingsCheckBox? dashboardSelection))
+			{
+				dashboardSelection.Checked = button.MacroSelected;
+			}
 			if (!_applyingSettings)
 			{
 				SaveSettings();
@@ -2532,6 +2537,30 @@ internal sealed class MainForm : Form
 		card.Controls.Add(bind);
 		_dashboardBindLabels[mode] = bind;
 		WatchDashboardBindSources(mode);
+		SettingsCheckBox selectForToggle = new SettingsCheckBox
+		{
+			Location = new Point(width - 90, 8),
+			Size = new Size(78, 22),
+			Text = "ALL",
+			Checked = _selectedModes.Contains(mode),
+			ForeColor = Palette.Muted,
+			BackColor = Color.Transparent,
+			Font = new Font(Palette.FontFamily, 6.5f, FontStyle.Bold),
+			AccessibleName = "Include " + title + " in Toggle All",
+			AccessibleDescription = "Check this box to include this macro when Toggle All is pressed."
+		};
+		bool selectable = mode != MacroMode.DoubleEdit || HasDoubleEditAccess;
+		selectable = selectable && (mode != MacroMode.ResetBuilding || HasResetBuildingAccess);
+		selectForToggle.Enabled = selectable;
+		selectForToggle.CheckedChanged += delegate
+		{
+			if (selectForToggle.Checked) _selectedModes.Add(mode);
+			else _selectedModes.Remove(mode);
+			if (_navButtons.TryGetValue(mode, out RoundedButton? navButton)) navButton.MacroSelected = selectForToggle.Checked;
+			if (!_applyingSettings) SaveSettings();
+		};
+		card.Controls.Add(selectForToggle);
+		_dashboardSelections[mode] = selectForToggle;
 		RoundedButton toggle = new RoundedButton { Location = new Point(14, height - 34), Size = new Size(width - 100, 26), Text = "START", FillColor = Palette.Green, HoverColor = Palette.GreenHover, TextColor = Color.FromArgb(5, 20, 8), Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold), CornerRadius = 6 };
 		toggle.Click += delegate { ToggleMacro(mode); };
 		RoundedButton configure = new RoundedButton { Location = new Point(width - 78, height - 34), Size = new Size(64, 26), Text = "SETUP", FillColor = Palette.CardAlt, HoverColor = Palette.GreenHover, TextColor = Palette.White, Font = new Font(Palette.FontFamily, 6.5f, FontStyle.Bold), CornerRadius = 6 };
@@ -4917,6 +4946,10 @@ internal sealed class MainForm : Form
 			foreach (KeyValuePair<MacroMode, RoundedButton> navButton in _navButtons)
 			{
 				navButton.Value.MacroSelected = _selectedModes.Contains(navButton.Key);
+				if (_dashboardSelections.TryGetValue(navButton.Key, out SettingsCheckBox? dashboardSelection))
+				{
+					dashboardSelection.Checked = navButton.Value.MacroSelected;
+				}
 			}
 			SetButtonText(_dragTriggerButton, _dragTrigger.DisplayName);
 			SetButtonText(_dragActionButton, _dragAction.DisplayName);
