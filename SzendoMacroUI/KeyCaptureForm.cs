@@ -13,6 +13,8 @@ internal sealed class KeyCaptureForm : Form
 
 	private readonly bool _allowMouseWheel;
 
+	private readonly bool _allowMouseButtons;
+
 	private KeyboardHook? _inputHook;
 
 	private GamepadMonitor? _gamepadMonitor;
@@ -25,9 +27,10 @@ internal sealed class KeyCaptureForm : Form
 
 	public bool ClearRequested { get; private set; }
 
-	public KeyCaptureForm(string title, bool allowGamepad = false, bool allowMouseWheel = true)
+	public KeyCaptureForm(string title, bool allowGamepad = false, bool allowMouseWheel = true, bool allowMouseButtons = true)
 	{
 		_allowMouseWheel = allowMouseWheel;
+		_allowMouseButtons = allowMouseButtons;
 		Text = title;
 		base.StartPosition = FormStartPosition.CenterParent;
 		base.FormBorderStyle = FormBorderStyle.None;
@@ -92,7 +95,10 @@ internal sealed class KeyCaptureForm : Form
 		};
 		_surface.Controls.Add(roundedButton);
 		base.KeyDown += CaptureKey;
-		WatchMouseButtons(this);
+		if (_allowMouseButtons)
+		{
+			WatchMouseButtons(this);
+		}
 		if (_allowMouseWheel)
 		{
 			WatchMouseWheel(this);
@@ -218,6 +224,10 @@ internal sealed class KeyCaptureForm : Form
 			{
 				return;
 			}
+			if (!_allowMouseButtons && bind.Key is Keys.LButton or Keys.RButton or Keys.MButton or Keys.XButton1 or Keys.XButton2)
+			{
+				return;
+			}
 			if (bind.Key == Keys.Escape)
 			{
 				base.DialogResult = DialogResult.Cancel;
@@ -291,6 +301,10 @@ internal sealed class KeyCaptureForm : Form
 
 	private void CaptureMouse(object? sender, MouseEventArgs e)
 	{
+		if (!_allowMouseButtons)
+		{
+			return;
+		}
 		CapturedBind = e.Button switch
 		{
 			MouseButtons.Left => OutputBind.LeftMouse, 

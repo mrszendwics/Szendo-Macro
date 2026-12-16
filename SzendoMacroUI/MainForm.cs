@@ -339,6 +339,7 @@ internal sealed class MainForm : Form
 	private RoundedButton? _startSelectedButton;
 
 	private RoundedButton? _quickStopButton;
+	private RoundedButton? _macroSelectButton;
 
 	private RoundedButton? _profileActionsButton;
 
@@ -803,7 +804,7 @@ internal sealed class MainForm : Form
 				_quickStopBind = OutputBind.Keyboard(Keys.None);
 				UpdateQuickStopCaption();
 				SaveSettings();
-			});
+			}, allowMouseButtons: false);
 		};
 		_bindingControls.Add(_quickStopButton);
 		UpdateQuickStopCaption();
@@ -821,8 +822,21 @@ internal sealed class MainForm : Form
 		_startSelectedButton.Location = new Point(184, 9);
 		_startSelectedButton.Margin = Padding.Empty;
 		footer.Controls.Add(_startSelectedButton);
+		_macroSelectButton = new RoundedButton
+		{
+			Size = new Size(112, 40), Location = new Point(304, 9), Text = "MACROS ▾",
+			FillColor = Palette.CardAlt, HoverColor = Palette.GreenHover, TextColor = Palette.White,
+			Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold), CornerRadius = 8,
+			AccessibleName = "Choose macros for Start All"
+		};
+		_macroSelectButton.Click += delegate
+		{
+			ContextMenuStrip menu = BuildMacroSelectionMenu();
+			menu.Show(_macroSelectButton, new Point(0, _macroSelectButton.Height));
+		};
+		footer.Controls.Add(_macroSelectButton);
 		_quickStopButton!.Size = new Size(106, 40);
-		_quickStopButton.Location = new Point(304, 9);
+		_quickStopButton.Location = new Point(424, 9);
 		_quickStopButton.Margin = Padding.Empty;
 		footer.Controls.Add(_quickStopButton);
 		FlowLayoutPanel row = new FlowLayoutPanel { Size = new Size(780, 44), Location = new Point(footer.ClientSize.Width - 794, 8), Anchor = AnchorStyles.Top | AnchorStyles.Left, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, BackColor = Palette.Header, Padding = Padding.Empty, Margin = Padding.Empty, AutoScroll = false };
@@ -1753,7 +1767,7 @@ internal sealed class MainForm : Form
 				_quickStopBind = OutputBind.Keyboard(Keys.None);
 				UpdateQuickStopCaption();
 				SaveSettings();
-			});
+			}, allowMouseButtons: false);
 		};
 		_bindingControls.Add(_quickStopButton);
 		roundedPanel.Controls.Add(_quickStopButton);
@@ -1765,6 +1779,43 @@ internal sealed class MainForm : Form
 		_saveIndicator.Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold);
 		roundedPanel.Controls.Add(_saveIndicator);
 		return premiumSidebarPanel;
+	}
+
+	private ContextMenuStrip BuildMacroSelectionMenu()
+	{
+		ContextMenuStrip menu = new ContextMenuStrip
+		{
+			BackColor = Palette.Card,
+			ForeColor = Palette.White,
+			ShowImageMargin = false
+		};
+		MacroMode[] modes =
+		{
+			MacroMode.Drag, MacroMode.Pickup, MacroMode.PickaxeEdit, MacroMode.ShotgunEdit,
+			MacroMode.SprintEdit, MacroMode.AutoPlace, MacroMode.DoubleEdit, MacroMode.ResetBuilding
+		};
+		foreach (MacroMode mode in modes)
+		{
+			MacroMode selectedMode = mode;
+			ToolStripMenuItem item = new ToolStripMenuItem(ModeTitle(mode))
+			{
+				Checked = _selectedModes.Contains(mode),
+				CheckOnClick = true,
+				Enabled = mode != MacroMode.ResetBuilding || HasResetBuildingAccess
+			};
+			item.Click += delegate
+			{
+				if (item.Checked)
+					_selectedModes.Add(selectedMode);
+				else
+					_selectedModes.Remove(selectedMode);
+				if (_navButtons.TryGetValue(selectedMode, out RoundedButton? nav))
+					nav.MacroSelected = item.Checked;
+				SaveSettings();
+			};
+			menu.Items.Add(item);
+		}
+		return menu;
 	}
 
 	private void AddNavButton(Control parent, MacroMode mode, string text, int top, bool selectable = true)
@@ -4329,7 +4380,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
-	private void CaptureOutput(string title, Action<OutputBind> onCaptured, Action? onCleared = null, bool allowMouseWheel = true)
+	private void CaptureOutput(string title, Action<OutputBind> onCaptured, Action? onCleared = null, bool allowMouseWheel = true, bool allowMouseButtons = true)
 	{
 		if (_isActive)
 		{
@@ -4338,7 +4389,7 @@ internal sealed class MainForm : Form
 		_isCapturingBind = true;
 		try
 		{
-			using KeyCaptureForm keyCaptureForm = new KeyCaptureForm(title, allowGamepad: false, allowMouseWheel);
+			using KeyCaptureForm keyCaptureForm = new KeyCaptureForm(title, allowGamepad: false, allowMouseWheel, allowMouseButtons);
 			if (keyCaptureForm.ShowDialog(this) == DialogResult.OK)
 			{
 				if (keyCaptureForm.ClearRequested)

@@ -34,6 +34,9 @@
 		<FileVersion>1.5.90.0</FileVersion>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="artifacts\**" />
+    <EmbeddedResource Remove="artifacts\**" />
+    <None Remove="artifacts\**" />
     <None Remove="SzendoMacroUI.SZENDO_Logo.png" />
     <EmbeddedResource Include="SzendoMacroUI.SZENDO_Logo.png" LogicalName="SzendoMacroUI.SZENDO_Logo.png" />
   </ItemGroup>
