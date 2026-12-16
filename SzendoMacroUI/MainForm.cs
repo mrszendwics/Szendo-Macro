@@ -2539,9 +2539,10 @@ internal sealed class MainForm : Form
 		WatchDashboardBindSources(mode);
 		SettingsCheckBox selectForToggle = new SettingsCheckBox
 		{
-			Location = new Point(width - 90, 8),
-			Size = new Size(78, 22),
-			Text = "ALL",
+			Location = new Point(Math.Min(width - 24, 16 + TextRenderer.MeasureText(title, new Font(Palette.FontFamily, 8f, FontStyle.Bold)).Width + 8), 9),
+			Size = new Size(18, 18),
+			AutoSize = false,
+			Text = string.Empty,
 			Checked = _selectedModes.Contains(mode),
 			ForeColor = Palette.Muted,
 			BackColor = Color.Transparent,
@@ -2549,6 +2550,7 @@ internal sealed class MainForm : Form
 			AccessibleName = "Include " + title + " in Toggle All",
 			AccessibleDescription = "Check this box to include this macro when Toggle All is pressed."
 		};
+		_toolTip.SetToolTip(selectForToggle, "Include in Toggle All");
 		bool selectable = mode != MacroMode.DoubleEdit || HasDoubleEditAccess;
 		selectable = selectable && (mode != MacroMode.ResetBuilding || HasResetBuildingAccess);
 		selectForToggle.Enabled = selectable;
