@@ -11,6 +11,8 @@ internal sealed class SettingsCheckBox : Control
 
 	private bool _checked;
 
+	public bool Circular { get; set; }
+
 	public bool Checked
 	{
 		get
@@ -107,11 +109,13 @@ internal sealed class SettingsCheckBox : Control
 		Color color2 = ((!base.Enabled) ? Palette.Border : (_hover ? Palette.GreenHover : Palette.Green));
 		using (SolidBrush brush = new SolidBrush(color))
 		{
-			graphics.FillRectangle(brush, rect);
+			if (Circular) graphics.FillEllipse(brush, rect);
+			else graphics.FillRectangle(brush, rect);
 		}
 		using (Pen pen = new Pen(color2, 1.5f))
 		{
-			graphics.DrawRectangle(pen, rect);
+			if (Circular) graphics.DrawEllipse(pen, rect);
+			else graphics.DrawRectangle(pen, rect);
 		}
 		if (Checked)
 		{

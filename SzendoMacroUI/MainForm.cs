@@ -2550,6 +2550,7 @@ internal sealed class MainForm : Form
 			ForeColor = Palette.Muted,
 			BackColor = Palette.Card,
 			Font = new Font(Palette.FontFamily, 6.5f, FontStyle.Bold),
+			Circular = true,
 			AccessibleName = "Include " + title + " in Toggle All",
 			AccessibleDescription = "Check this box to include this macro when Toggle All is pressed."
 		};
