@@ -78,7 +78,15 @@ internal static class Program
 			_ => "Discord sign-in verified. Free access is active; a server role unlocks rank features."
 		};
 #endif
-		Application.Run(new MainForm(args.Any((string arg) => arg.Equals("--tray", StringComparison.OrdinalIgnoreCase)), licenseTier, licenseStatus));
+		MainForm form = new MainForm(args.Any((string arg) => arg.Equals("--tray", StringComparison.OrdinalIgnoreCase)), licenseTier, licenseStatus);
+		form.Shown += async delegate
+		{
+			if (await UpdateService.CheckAndStartSetupAsync())
+			{
+				form.BeginInvoke((Action)(() => Application.Exit()));
+			}
+		};
+		Application.Run(form);
 	}
 
 	private static void OnThreadException(object? sender, ThreadExceptionEventArgs e)

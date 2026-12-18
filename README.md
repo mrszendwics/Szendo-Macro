@@ -2,10 +2,11 @@
 
 ## Release builds
 
-- [PC build v2](./releases/Szendo%20Macro%20v2.exe)
 - [PC setup v2](./releases/Szendo%20Macro%20Setup%20v2.exe)
 
 Transparent source release for the Szendo Macro Windows desktop application.
+
+The installed macro checks the official GitHub Releases API at startup. When a newer release contains a `Setup` EXE, it downloads and starts that setup, then closes the current instance. A temporary network failure is ignored so the existing installation can still start.
 
 The repository is intentionally public so users can inspect the implementation, build it themselves, and verify downloaded releases against published SHA-256 checksums. The application is a Windows Forms/.NET 8 project and does not require the Discord bot to be running on the user's computer for rank verification.
 
