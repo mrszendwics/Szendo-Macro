@@ -112,7 +112,7 @@ internal static class InputDeviceCatalog
 					|| name.Contains("keypad", StringComparison.OrdinalIgnoreCase));
 			return preferred.FirstOrDefault() ?? names.First();
 		}
-		catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or ExternalException or ArgumentException)
+		catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or ExternalException or ArgumentException or IndexOutOfRangeException)
 		{
 			return fallback + " not detected";
 		}
@@ -319,6 +319,12 @@ internal static class InputDeviceCatalog
 			}
 
 			string hardwareId = parts[1];
+			string[] hardwareParts = hardwareId.Split('&', StringSplitOptions.RemoveEmptyEntries);
+			if (hardwareParts.Length < 2)
+			{
+				return null;
+			}
+			string vendorPrefix = hardwareParts[0] + "&" + hardwareParts[1];
 			using RegistryKey? usbRoot = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\USB", writable: false);
 			if (usbRoot == null)
 			{
@@ -327,7 +333,7 @@ internal static class InputDeviceCatalog
 
 			foreach (string vendorKeyName in usbRoot.GetSubKeyNames())
 			{
-				if (!vendorKeyName.StartsWith(hardwareId.Split('&')[0] + "&" + hardwareId.Split('&')[1], StringComparison.OrdinalIgnoreCase))
+				if (!vendorKeyName.StartsWith(vendorPrefix, StringComparison.OrdinalIgnoreCase))
 				{
 					continue;
 				}
@@ -361,7 +367,7 @@ internal static class InputDeviceCatalog
 				}
 			}
 		}
-		catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException or IOException or ArgumentException)
+		catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException or IOException or ArgumentException or IndexOutOfRangeException)
 		{
 			// The generic HID label remains the safe fallback.
 		}
