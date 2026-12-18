@@ -120,29 +120,33 @@ internal static class InputDeviceCatalog
 
 	private static string? GetCategoryName(string devicePath, uint type)
 	{
-		string? knownName = GetKnownDeviceName(devicePath, type);
-		if (!string.IsNullOrWhiteSpace(knownName))
+		try
 		{
-			return knownName;
-		}
+			string? knownName = GetKnownDeviceName(devicePath, type);
+			if (!string.IsNullOrWhiteSpace(knownName))
+			{
+				return knownName;
+			}
 
-		string? productName = GetProductName(devicePath);
-		if (IsUsableDeviceName(productName, type))
+			string? productName = GetProductName(devicePath);
+			if (IsUsableDeviceName(productName, type))
+			{
+				return productName;
+			}
+
+			string? registryName = GetRegistryDeviceName(devicePath);
+			if (IsUsableDeviceName(registryName, type))
+			{
+				return registryName;
+			}
+
+			string? parentName = GetParentUsbDeviceName(devicePath, type);
+			return IsUsableDeviceName(parentName, type) ? parentName : null;
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
 		{
-			return productName;
+			return null;
 		}
-
-		string? registryName = GetRegistryDeviceName(devicePath);
-		if (IsUsableDeviceName(registryName, type))
-		{
-			return registryName;
-		}
-
-		// Raw-input HID paths often point at an interface whose registry entry is
-		// only "HID Keyboard Device". The parent USB enum entry still contains
-		// the manufacturer's real product name, so use that as a fallback.
-		string? parentName = GetParentUsbDeviceName(devicePath, type);
-		return IsUsableDeviceName(parentName, type) ? parentName : null;
 	}
 
 	private static string? GetKnownDeviceName(string devicePath, uint type)
@@ -367,7 +371,7 @@ internal static class InputDeviceCatalog
 				}
 			}
 		}
-		catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException or IOException or ArgumentException or IndexOutOfRangeException)
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
 		{
 			// The generic HID label remains the safe fallback.
 		}
