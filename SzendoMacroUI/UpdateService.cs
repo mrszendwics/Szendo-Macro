@@ -43,7 +43,13 @@ internal static class UpdateService
             string updatePath = Path.Combine(Path.GetTempPath(), "SzendoMacro-Update-" + latest + ".exe");
             byte[] setup = await client.GetByteArrayAsync(downloadUrl);
             await File.WriteAllBytesAsync(updatePath, setup);
-            Process.Start(new ProcessStartInfo(updatePath) { UseShellExecute = true });
+            Process.Start(new ProcessStartInfo
+            {
+                FileName = updatePath,
+                Arguments = "--silent",
+                UseShellExecute = true,
+                WorkingDirectory = Path.GetDirectoryName(updatePath) ?? Path.GetTempPath()
+            });
             return true;
         }
         catch
