@@ -105,7 +105,7 @@ internal sealed class SettingsCheckBox : Control
 		graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
 		int num = Math.Min(base.Height - 4, 16);
 		Rectangle rect = new Rectangle(1, (base.Height - num) / 2, num, num);
-		Color color = (Checked ? Color.White : Palette.CardSolid);
+		Color color = (Circular ? (BackColor == Color.Transparent ? Palette.Card : BackColor) : (Checked ? Color.White : Palette.CardSolid));
 		Color color2 = ((!base.Enabled) ? Palette.Border : (_hover ? Palette.GreenHover : Palette.Green));
 		using (SolidBrush brush = new SolidBrush(color))
 		{
@@ -117,7 +117,16 @@ internal sealed class SettingsCheckBox : Control
 			if (Circular) graphics.DrawEllipse(pen, rect);
 			else graphics.DrawRectangle(pen, rect);
 		}
-		if (Checked)
+		if (Circular)
+		{
+			if (Checked)
+			{
+				Rectangle dot = Rectangle.Inflate(rect, -3, -3);
+				using SolidBrush dotBrush = new SolidBrush(Palette.Green);
+				graphics.FillEllipse(dotBrush, dot);
+			}
+		}
+		else if (Checked)
 		{
 			float width = Math.Max(2f, (float)num / 7f);
 			using Pen pen2 = new Pen(Color.Black, width)
