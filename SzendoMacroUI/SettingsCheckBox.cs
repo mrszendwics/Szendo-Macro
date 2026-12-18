@@ -10,6 +10,7 @@ internal sealed class SettingsCheckBox : Control
 	private bool _hover;
 
 	private bool _checked;
+	private bool _mouseTogglePending;
 
 	public bool Circular { get; set; }
 
@@ -62,11 +63,25 @@ internal sealed class SettingsCheckBox : Control
 
 	protected override void OnClick(EventArgs e)
 	{
-		if (base.Enabled)
+		if (_mouseTogglePending)
+		{
+			_mouseTogglePending = false;
+		}
+		else if (base.Enabled)
 		{
 			Checked = !Checked;
 		}
 		base.OnClick(e);
+	}
+
+	protected override void OnMouseDown(MouseEventArgs e)
+	{
+		if (e.Button == MouseButtons.Left && base.Enabled)
+		{
+			Checked = !Checked;
+			_mouseTogglePending = true;
+		}
+		base.OnMouseDown(e);
 	}
 
 	protected override void OnKeyDown(KeyEventArgs e)
