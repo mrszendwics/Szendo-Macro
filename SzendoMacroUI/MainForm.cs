@@ -363,6 +363,14 @@ internal sealed class MainForm : Form
 
 	private RoundedButton? _activateLicenseButton;
 
+	private RoundedButton? _updateButton;
+
+	private Label? _updateStatusLabel;
+
+	private UpdateRelease? _pendingUpdate;
+
+	private bool _updateOperationInProgress;
+
 	private TextBox? _botTokenInput;
 
 	private Label? _botTokenStatus;
@@ -558,7 +566,7 @@ internal sealed class MainForm : Form
 		}
 	}
 
-	private static string AppVersion => AppBuild.IsDeveloperBuild ? "1.5.90-dev" : "1.5.90";
+	private static string AppVersion => UpdateService.CurrentVersionText;
 
 	private static Size GetFittedWindowSize(int scalePercent)
 	{
@@ -577,7 +585,14 @@ internal sealed class MainForm : Form
 		LoadSettings();
 		_brandLogo = LoadBrandLogo();
 		Text = AppBuild.DisplayName;
-		base.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+		try
+		{
+			base.Icon = System.Drawing.Icon.ExtractAssociatedIcon(Application.ExecutablePath) ?? SystemIcons.Application;
+		}
+		catch (Exception exception) when (exception is ArgumentException or IOException or System.Security.SecurityException or System.ComponentModel.Win32Exception)
+		{
+			base.Icon = SystemIcons.Application;
+		}
 		base.StartPosition = FormStartPosition.CenterScreen;
 		base.FormBorderStyle = FormBorderStyle.None;
 		base.MaximizeBox = false;
@@ -626,7 +641,13 @@ internal sealed class MainForm : Form
 			bool terminate = false;
 			try
 			{
-				if (!await DiscordMembershipGate.CheckMembershipAsync(force: false))
+				bool stillMember = await DiscordMembershipGate.CheckMembershipAsync(force: false);
+				if (IsDisposed || Disposing)
+				{
+					terminate = true;
+					return;
+				}
+				if (!stillMember)
 				{
 					_membershipCheckFailures = 0;
 					StopMacro();
@@ -664,8 +685,11 @@ internal sealed class MainForm : Form
 						? "Discord verification is temporarily unavailable. Retrying automatically."
 						: "Using the last confirmed rank while Discord reconnects.";
 				}
-				RefreshLicenseControls();
-				SetStatus();
+				if (!IsDisposed && !Disposing)
+				{
+					RefreshLicenseControls();
+					SetStatus();
+				}
 			}
 			finally
 			{
@@ -679,12 +703,39 @@ internal sealed class MainForm : Form
 		base.FormClosing += HandleFormClosing;
 		base.Shown += delegate
 		{
-			EnsureKeyboardHook();
-			EnsureDashboardGamepadMonitor();
-			DiscordRichPresence.SetEnabled(_discordRichPresenceEnabled);
+			try
+			{
+				EnsureKeyboardHook();
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Starting keyboard and mouse listener");
+			}
+			try
+			{
+				EnsureDashboardGamepadMonitor();
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Starting controller listener");
+			}
+			try
+			{
+				DiscordRichPresence.SetEnabled(_discordRichPresenceEnabled);
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Starting Discord Rich Presence");
+			}
 			if (!AppBuild.IsDeveloperBuild)
 			{
-				_membershipCheckTimer.Start();
+				try
+				{
+					_membershipCheckTimer.Start();
+				}
+				catch (ObjectDisposedException)
+				{
+				}
 			}
 		};
 		base.FormClosed += delegate
@@ -742,13 +793,21 @@ internal sealed class MainForm : Form
 
 	private static Image? LoadBrandLogo()
 	{
-		using Stream stream = typeof(MainForm).Assembly.GetManifestResourceStream("SzendoMacroUI.SZENDO_Logo.png");
-		if (stream == null)
+		try
 		{
+			using Stream? stream = typeof(MainForm).Assembly.GetManifestResourceStream("SzendoMacroUI.SZENDO_Logo.png");
+			if (stream == null)
+			{
+				return null;
+			}
+			using Bitmap original = new Bitmap(stream);
+			return new Bitmap(original);
+		}
+		catch (Exception exception) when (exception is ArgumentException or IOException or OutOfMemoryException or System.Security.SecurityException)
+		{
+			Program.RecordRecoverableException(exception, "Loading brand logo");
 			return null;
 		}
-		using Bitmap original = new Bitmap(stream);
-		return new Bitmap(original);
 	}
 
 	private void BuildInterface()
@@ -1949,14 +2008,23 @@ internal sealed class MainForm : Form
 		if (_tweakCpuRing == null || _tweakGpuRing == null || _tweakRamRing == null || _tweakCpuRing.IsDisposed || _tweakGpuRing.IsDisposed || _tweakRamRing.IsDisposed) return;
 		if (_telemetryReadInProgress) return;
 		_telemetryReadInProgress = true;
-		SystemTelemetrySnapshot snapshot;
-		try { snapshot = await Task.Run(SystemTelemetry.Read); }
-		catch { _telemetryReadInProgress = false; return; }
-		_telemetryReadInProgress = false;
-		if (IsDisposed || Disposing) return;
-		_tweakCpuRing.SetValue(snapshot.CpuPercent, "CPU");
-		_tweakRamRing.SetValue(snapshot.MemoryPercent, "RAM");
-		_tweakGpuRing.SetValue(snapshot.GpuPercent > 0 ? snapshot.GpuPercent : null, "GPU");
+		try
+		{
+			SystemTelemetrySnapshot snapshot = await Task.Run(SystemTelemetry.Read);
+			if (IsDisposed || Disposing) return;
+			if (_tweakCpuRing == null || _tweakGpuRing == null || _tweakRamRing == null || _tweakCpuRing.IsDisposed || _tweakGpuRing.IsDisposed || _tweakRamRing.IsDisposed) return;
+			_tweakCpuRing.SetValue(snapshot.CpuPercent, "CPU");
+			_tweakRamRing.SetValue(snapshot.MemoryPercent, "RAM");
+			_tweakGpuRing.SetValue(snapshot.GpuPercent > 0 ? snapshot.GpuPercent : null, "GPU");
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			// Telemetry is informational; a hardware query failure must not crash the app.
+		}
+		finally
+		{
+			_telemetryReadInProgress = false;
+		}
 	}
 
 	private int GetTweakContentWidth()
@@ -2391,8 +2459,24 @@ internal sealed class MainForm : Form
 
 	private static void RunHiddenCommand(string fileName, string arguments)
 	{
-		using Process process = Process.Start(new ProcessStartInfo(fileName, arguments) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden, RedirectStandardOutput = true, RedirectStandardError = true })!;
-		process.WaitForExit(5000);
+		try
+		{
+			using Process? process = Process.Start(new ProcessStartInfo(fileName, arguments) { UseShellExecute = false, CreateNoWindow = true, WindowStyle = ProcessWindowStyle.Hidden });
+			if (process != null && !process.WaitForExit(10000))
+			{
+				try
+				{
+					process.Kill();
+				}
+				catch
+				{
+				}
+			}
+		}
+		catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+		{
+			Program.RecordRecoverableException(exception, "Running helper command");
+		}
 	}
 
 	private void AddScriptOpenButton(Control parent, string fileName, int x, int y)
@@ -2406,7 +2490,14 @@ internal sealed class MainForm : Form
 				MessageBox.Show(this, "The file was not found in Downloads:\n" + path, "Script not found", MessageBoxButtons.OK, MessageBoxIcon.Information);
 				return;
 			}
-			Process.Start(new ProcessStartInfo("notepad.exe", "\"" + path + "\"") { UseShellExecute = true });
+			try
+			{
+				Process.Start(new ProcessStartInfo("notepad.exe", "\"" + path + "\"") { UseShellExecute = true });
+			}
+			catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or IOException)
+			{
+				MessageBox.Show(this, "The script could not be opened.\n\n" + ex.Message, "Could not open script", MessageBoxButtons.OK, MessageBoxIcon.Hand);
+			}
 		};
 		parent.Controls.Add(button);
 	}
@@ -2422,22 +2513,30 @@ internal sealed class MainForm : Form
 			// The restore point was created when the Tools tab was opened.
 		}
 		string backupDirectory = Path.Combine(AppBuild.DataDirectory, "tweak-backups", DateTime.Now.ToString("yyyyMMdd-HHmmss"));
-		Directory.CreateDirectory(backupDirectory);
-		await Task.Run(() =>
+		try
 		{
-			ExportRegistry("HKCU\\Control Panel\\Mouse", Path.Combine(backupDirectory, "mouse.reg"));
-			ExportRegistry("HKCU\\Control Panel\\Keyboard", Path.Combine(backupDirectory, "keyboard.reg"));
-			ExportRegistry("HKCU\\Control Panel\\Desktop", Path.Combine(backupDirectory, "desktop.reg"));
-			using RegistryKey mouse = Registry.CurrentUser.CreateSubKey("Control Panel\\Mouse")!;
-			mouse.SetValue("MouseSpeed", "0"); mouse.SetValue("MouseThreshold1", "0"); mouse.SetValue("MouseThreshold2", "0"); mouse.SetValue("MouseHoverTime", "0");
-			using RegistryKey keyboard = Registry.CurrentUser.CreateSubKey("Control Panel\\Keyboard")!;
-			keyboard.SetValue("KeyboardDelay", "0"); keyboard.SetValue("KeyboardSpeed", "31");
-			using RegistryKey desktop = Registry.CurrentUser.CreateSubKey("Control Panel\\Desktop")!;
-			desktop.SetValue("MenuShowDelay", "0");
-			using RegistryKey gameBar = Registry.CurrentUser.CreateSubKey("System\\GameConfigStore")!;
-			gameBar.SetValue("GameDVR_Enabled", 0, RegistryValueKind.DWord);
-		});
-		MessageBox.Show(this, "Safe tweaks applied. Your original user settings were exported to:\n" + backupDirectory, "Tweaks complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+			Directory.CreateDirectory(backupDirectory);
+			await Task.Run(() =>
+			{
+				ExportRegistry("HKCU\\Control Panel\\Mouse", Path.Combine(backupDirectory, "mouse.reg"));
+				ExportRegistry("HKCU\\Control Panel\\Keyboard", Path.Combine(backupDirectory, "keyboard.reg"));
+				ExportRegistry("HKCU\\Control Panel\\Desktop", Path.Combine(backupDirectory, "desktop.reg"));
+				using RegistryKey mouse = Registry.CurrentUser.CreateSubKey("Control Panel\\Mouse") ?? throw new InvalidOperationException("The mouse settings registry key could not be opened.");
+				mouse.SetValue("MouseSpeed", "0"); mouse.SetValue("MouseThreshold1", "0"); mouse.SetValue("MouseThreshold2", "0"); mouse.SetValue("MouseHoverTime", "0");
+				using RegistryKey keyboard = Registry.CurrentUser.CreateSubKey("Control Panel\\Keyboard") ?? throw new InvalidOperationException("The keyboard settings registry key could not be opened.");
+				keyboard.SetValue("KeyboardDelay", "0"); keyboard.SetValue("KeyboardSpeed", "31");
+				using RegistryKey desktop = Registry.CurrentUser.CreateSubKey("Control Panel\\Desktop") ?? throw new InvalidOperationException("The desktop settings registry key could not be opened.");
+				desktop.SetValue("MenuShowDelay", "0");
+				using RegistryKey gameBar = Registry.CurrentUser.CreateSubKey("System\\GameConfigStore") ?? throw new InvalidOperationException("The game settings registry key could not be opened.");
+				gameBar.SetValue("GameDVR_Enabled", 0, RegistryValueKind.DWord);
+			});
+			MessageBox.Show(this, "Safe tweaks applied. Your original user settings were exported to:\n" + backupDirectory, "Tweaks complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
+		}
+		catch (Exception exception)
+		{
+			Program.RecordRecoverableException(exception, "Applying safe tweak profile");
+			MessageBox.Show(this, "Safe tweaks could not be applied.\n\n" + exception.Message, "Tweaks failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+		}
 	}
 
 	private async Task<bool> AskRestorePointOnToolsOpenAsync()
@@ -2470,8 +2569,24 @@ internal sealed class MainForm : Form
 
 	private static void ExportRegistry(string key, string destination)
 	{
-		using Process process = Process.Start(new ProcessStartInfo("reg.exe", "export \"" + key + "\" \"" + destination + "\" /y") { UseShellExecute = false, CreateNoWindow = true })!;
-		process.WaitForExit(5000);
+		try
+		{
+			using Process? process = Process.Start(new ProcessStartInfo("reg.exe", "export \"" + key + "\" \"" + destination + "\" /y") { UseShellExecute = false, CreateNoWindow = true });
+			if (process != null && !process.WaitForExit(10000))
+			{
+				try
+				{
+					process.Kill();
+				}
+				catch
+				{
+				}
+			}
+		}
+		catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or IOException or UnauthorizedAccessException)
+		{
+			Program.RecordRecoverableException(exception, "Exporting registry backup");
+		}
 	}
 
 	private void CleanSzendoFiles()
@@ -2479,13 +2594,20 @@ internal sealed class MainForm : Form
 		if (MessageBox.Show(this, "Remove only Szendo Macro temporary files and crash reports older than 30 days?", "Clean up", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
 		int removed = 0;
 		DateTime cutoff = DateTime.Now.AddDays(-30);
-		foreach (string directory in new[] { Path.Combine(AppBuild.DataDirectory, "tmp"), Path.Combine(AppBuild.DataDirectory, "crash-reports") })
+		try
 		{
-			if (!Directory.Exists(directory)) continue;
-			foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+			foreach (string directory in new[] { Path.Combine(AppBuild.DataDirectory, "tmp"), Path.Combine(AppBuild.DataDirectory, "crash-reports") })
 			{
-				try { if (File.GetLastWriteTime(file) < cutoff) { File.Delete(file); removed++; } } catch { }
+				if (!Directory.Exists(directory)) continue;
+				foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+				{
+					try { if (File.GetLastWriteTime(file) < cutoff) { File.Delete(file); removed++; } } catch { }
+				}
 			}
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+		{
+			Program.RecordRecoverableException(exception, "Cleaning old app files");
 		}
 		MessageBox.Show(this, "Removed " + removed + " old app file(s). Windows and game files were not touched.", "Clean up complete", MessageBoxButtons.OK, MessageBoxIcon.Information);
 	}
@@ -3410,6 +3532,57 @@ internal sealed class MainForm : Form
 		roundedPanel3.Controls.Add(_restoreBackupButton);
 		panel.Controls.Add(roundedPanel3);
 		_ownerSettingsSections.Add(roundedPanel3);
+		RoundedPanel updatePanel = MakeCard(0, 700, 940, 86, Palette.Card);
+		updatePanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+		updatePanel.Controls.Add(new Label
+		{
+			AutoSize = true,
+			Location = new Point(22, 12),
+			Text = "APPLICATION UPDATE",
+			ForeColor = Palette.Muted,
+			Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold),
+			BackColor = Color.Transparent
+		});
+		updatePanel.Controls.Add(new Label
+		{
+			AutoSize = true,
+			Location = new Point(22, 33),
+			Text = "Installed version: v" + AppVersion,
+			ForeColor = Palette.White,
+			Font = new Font(Palette.FontFamily, 8.2f, FontStyle.Bold),
+			BackColor = Color.Transparent
+		});
+		_updateStatusLabel = new Label
+		{
+			AutoSize = false,
+			Location = new Point(22, 55),
+			Size = new Size(670, 22),
+			Text = AppBuild.IsDeveloperBuild || AppBuild.IsControllerBuild ? "Automatic updates are disabled in this build type." : "Check GitHub for the latest Szendo Macro release and install it without downloading the setup manually.",
+			ForeColor = Palette.Muted,
+			Font = new Font(Palette.FontFamily, 7.5f),
+			BackColor = Color.Transparent,
+			AutoEllipsis = true
+		};
+		updatePanel.Controls.Add(_updateStatusLabel);
+		_updateButton = new RoundedButton
+		{
+			Anchor = AnchorStyles.Top | AnchorStyles.Right,
+			Location = new Point(712, 22),
+			Size = new Size(206, 42),
+			Text = "CHECK FOR UPDATES",
+			FillColor = Palette.Green,
+			HoverColor = Palette.GreenHover,
+			TextColor = Color.FromArgb(5, 20, 8),
+			Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold),
+			CornerRadius = 8,
+			Enabled = !AppBuild.IsDeveloperBuild && !AppBuild.IsControllerBuild
+		};
+		_updateButton.Click += async delegate
+		{
+			await HandleUpdateButtonClickAsync();
+		};
+		updatePanel.Controls.Add(_updateButton);
+		panel.Controls.Add(updatePanel);
 		RoundedPanel licensePanel = MakeCard(0, 532, 940, 152, Palette.Card);
 		_licensePanel = licensePanel;
 		licensePanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
@@ -3465,8 +3638,9 @@ internal sealed class MainForm : Form
 		RefreshLicenseControls();
 		_resetDefaultsButton = new RoundedButton
 		{
-			Location = new Point(0, 532),
-			Size = new Size(166, 38),
+			Anchor = (AnchorStyles.Top | AnchorStyles.Right),
+			Location = new Point(552, 33),
+			Size = new Size(166, 42),
 			Text = "RESET DEFAULTS",
 			FillColor = Palette.CardAlt,
 			HoverColor = Color.FromArgb(128, 51, 48),
@@ -3478,7 +3652,7 @@ internal sealed class MainForm : Form
 		{
 			ResetCurrentProfileDefaults();
 		};
-		panel.Controls.Add(_resetDefaultsButton);
+		roundedPanel3.Controls.Add(_resetDefaultsButton);
 		_settingsLockedNotice = MakeCard(0, 94, 940, 88, Palette.CardAlt);
 		_settingsLockedNotice.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 		_settingsLockedNotice.Controls.Add(new Label
@@ -3592,6 +3766,10 @@ internal sealed class MainForm : Form
 
 	private void UpdateSettingsLockState()
 	{
+		if (IsDisposed || Disposing)
+		{
+			return;
+		}
 		bool settingsUnlocked = HasSettingsAccess;
 		foreach (Control section in _ownerSettingsSections)
 		{
@@ -3619,14 +3797,143 @@ internal sealed class MainForm : Form
 
 	private void RefreshLicenseControls()
 	{
-		if (_licenseStatusLabel != null)
+		if (IsDisposed || Disposing)
+		{
+			return;
+		}
+		if (_licenseStatusLabel != null && !_licenseStatusLabel.IsDisposed)
 		{
 			_licenseStatusLabel.Text = _licenseStatusMessage;
 			_licenseStatusLabel.ForeColor = _licenseTier != LicenseTier.None ? GetTierColor(_licenseTier) : Palette.Muted;
 		}
-		if (_activateLicenseButton != null)
+		if (_activateLicenseButton != null && !_activateLicenseButton.IsDisposed)
 		{
 			_activateLicenseButton.Enabled = !AppBuild.IsDeveloperBuild && !_licenseRequestInProgress;
+		}
+	}
+
+	private void SetUpdateUi(string? buttonText, bool enabled, string statusText, Color statusColor)
+	{
+		if (IsDisposed || Disposing)
+		{
+			return;
+		}
+		if (_updateButton != null && !_updateButton.IsDisposed)
+		{
+			if (buttonText != null)
+			{
+				_updateButton.Text = buttonText;
+			}
+			_updateButton.Enabled = enabled;
+		}
+		if (_updateStatusLabel != null && !_updateStatusLabel.IsDisposed)
+		{
+			_updateStatusLabel.Text = statusText;
+			_updateStatusLabel.ForeColor = statusColor;
+		}
+	}
+
+	private async Task HandleUpdateButtonClickAsync()
+	{
+		if (AppBuild.IsDeveloperBuild || AppBuild.IsControllerBuild || _updateOperationInProgress)
+		{
+			return;
+		}
+		if (_pendingUpdate != null)
+		{
+			await InstallPendingUpdateFromSettingsAsync(_pendingUpdate);
+			return;
+		}
+
+		_updateOperationInProgress = true;
+		SetUpdateUi("CHECKING...", false, "Checking GitHub for the latest Szendo Macro release...", Palette.Muted);
+		try
+		{
+			UpdateCheckResult check = await UpdateService.CheckForUpdatesAsync();
+			if (IsDisposed || Disposing)
+			{
+				return;
+			}
+			if (!check.Success)
+			{
+				_pendingUpdate = null;
+				SetUpdateUi("CHECK FOR UPDATES", true, check.Message, Color.FromArgb(255, 120, 105));
+				return;
+			}
+			if (!check.UpdateAvailable || check.Release == null)
+			{
+				_pendingUpdate = null;
+				SetUpdateUi("CHECK FOR UPDATES", true, check.Message, Palette.Green);
+				return;
+			}
+			_pendingUpdate = check.Release;
+			string sizeText = check.Release.Size > 0 ? " (" + Math.Round(check.Release.Size / 1048576.0) + " MB)" : "";
+			SetUpdateUi("DOWNLOAD & INSTALL", true, check.Message + " Click again to download and install" + sizeText + ".", Palette.Teal);
+		}
+		catch (Exception exception)
+		{
+			Program.RecordRecoverableException(exception, "Manual update check");
+			_pendingUpdate = null;
+			SetUpdateUi("CHECK FOR UPDATES", true, "Could not check for updates right now. Please try again later.", Color.FromArgb(255, 120, 105));
+		}
+		finally
+		{
+			_updateOperationInProgress = false;
+		}
+	}
+
+	private async Task InstallPendingUpdateFromSettingsAsync(UpdateRelease release)
+	{
+		_updateOperationInProgress = true;
+		SetUpdateUi("DOWNLOADING... 0%", false, "Downloading update v" + release.Version.ToString(3) + "...", Palette.Teal);
+		try
+		{
+			Progress<UpdateProgress> progress = new Progress<UpdateProgress>(update =>
+			{
+				if (IsDisposed || Disposing || _updateButton == null || _updateButton.IsDisposed || _updateStatusLabel == null || _updateStatusLabel.IsDisposed)
+				{
+					return;
+				}
+				long receivedMb = update.BytesReceived / 1048576;
+				if (update.Percent.HasValue)
+				{
+					_updateButton.Text = "DOWNLOADING... " + ((int)Math.Round(update.Percent.Value)) + "%";
+					string totalText = update.TotalBytes.HasValue ? " / " + (update.TotalBytes.Value / 1048576) + " MB" : "";
+					_updateStatusLabel.Text = "Downloading update v" + release.Version.ToString(3) + ": " + receivedMb + " MB" + totalText;
+				}
+				else
+				{
+					_updateButton.Text = "DOWNLOADING...";
+					_updateStatusLabel.Text = "Downloading update v" + release.Version.ToString(3) + ": " + receivedMb + " MB";
+				}
+			});
+			UpdateInstallResult result = await UpdateService.InstallUpdateAsync(release, progress);
+			if (IsDisposed || Disposing)
+			{
+				return;
+			}
+			if (!result.Success)
+			{
+				SetUpdateUi("DOWNLOAD & INSTALL", true, result.Message, Color.FromArgb(255, 120, 105));
+				return;
+			}
+			SetUpdateUi("INSTALLING...", false, result.Message, Palette.Green);
+			await Task.Delay(900);
+			if (IsDisposed || Disposing)
+			{
+				return;
+			}
+			_exitRequested = true;
+			Application.Exit();
+		}
+		catch (Exception exception)
+		{
+			Program.RecordRecoverableException(exception, "Manual update installation");
+			SetUpdateUi("DOWNLOAD & INSTALL", true, "The update could not be installed right now. Please try again later.", Color.FromArgb(255, 120, 105));
+		}
+		finally
+		{
+			_updateOperationInProgress = false;
 		}
 	}
 
@@ -3641,7 +3948,12 @@ internal sealed class MainForm : Form
 		RefreshLicenseControls();
 		try
 		{
-			if (!await DiscordMembershipGate.CheckMembershipAsync(force: true))
+			bool stillMember = await DiscordMembershipGate.CheckMembershipAsync(force: true);
+			if (IsDisposed || Disposing)
+			{
+				return;
+			}
+			if (!stillMember)
 			{
 				StopMacro();
 				DiscordMembershipGate.ShowJoinPrompt(this);
@@ -3656,12 +3968,18 @@ internal sealed class MainForm : Form
 		{
 			Program.RecordRecoverableException(exception, "Manual Discord rank refresh");
 			_licenseStatusMessage = "Discord could not be reached. Your last confirmed access stays in effect while automatic checks retry.";
-			RefreshLicenseControls();
+			if (!IsDisposed && !Disposing)
+			{
+				RefreshLicenseControls();
+			}
 		}
 		finally
 		{
 			_licenseRequestInProgress = false;
-			RefreshLicenseControls();
+			if (!IsDisposed && !Disposing)
+			{
+				RefreshLicenseControls();
+			}
 		}
 	}
 
@@ -3935,7 +4253,7 @@ internal sealed class MainForm : Form
 
 	private void ShowChangeLog()
 	{
-		MessageBox.Show(this, "Szendo Macro " + AppVersion + "\n\n• Use Discord sign-in and server roles as the only rank source; the macro no longer polls Keygen.\n• Refresh your role immediately when restoring the app from the system tray; automatic checks continue once per minute.\n• Move XInput polling off the interface thread and ignore repeated keyboard auto-repeat events.\n• Add a safe minimum repeat interval to reduce input bursts that can make games lag.\n• Keep the appearance preset focused on the SZENDO green theme.\n• Keep the last confirmed rank during temporary network failures and save recoverable error reports.\n• Keep free macro binds available and use Discord roles for ranked features.\n• Preserve profiles and settings across app updates, and keep the close-to-tray exit controls.", "Changelog", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
+		MessageBox.Show(this, "Szendo Macro " + AppVersion + "\n\n• Use Discord sign-in and server roles as the only rank source; the macro no longer polls Keygen.\n• Refresh your role immediately when restoring the app from the system tray; automatic checks continue once per minute.\n• Move XInput polling off the interface thread and ignore repeated keyboard auto-repeat events.\n• Add a safe minimum repeat interval to reduce input bursts that can make games lag.\n• Keep the appearance preset focused on the SZENDO green theme.\n• Keep the last confirmed rank during temporary network failures and save recoverable error reports.\n• Keep free macro binds available and use Discord roles for ranked features.\n• Preserve profiles and settings across app updates, and keep the close-to-tray exit controls.\n\nNew v2.0.0 automatic updater: check, download and install updates from Settings or on startup without update loops.", "Changelog", MessageBoxButtons.OK, MessageBoxIcon.Asterisk);
 	}
 
 	private void ResetCurrentProfileDefaults()
@@ -4495,7 +4813,7 @@ internal sealed class MainForm : Form
 				}
 			}
 		}
-		catch (Exception ex2) when (((ex2 is IOException || ex2 is UnauthorizedAccessException || ex2 is JsonException) ? 1 : 0) != 0)
+		catch (Exception ex2) when (ex2 is IOException or UnauthorizedAccessException or SecurityException or JsonException)
 		{
 			_profiles.Clear();
 		}
@@ -4574,7 +4892,7 @@ internal sealed class MainForm : Form
 			using RegistryKey registryKey = Registry.CurrentUser.OpenSubKey("Software\\Microsoft\\Windows\\CurrentVersion\\Run", writable: false);
 			_startWithWindows = registryKey?.GetValue(StartupValueName) is string || (!AppBuild.IsDeveloperBuild && registryKey?.GetValue(LegacyStartupValueName) is string);
 		}
-		catch (Exception ex2) when (((ex2 is UnauthorizedAccessException || ex2 is SecurityException) ? 1 : 0) != 0)
+		catch (Exception ex2) when (ex2 is IOException or UnauthorizedAccessException or SecurityException or InvalidOperationException)
 		{
 			_startWithWindows = false;
 		}
@@ -4614,7 +4932,7 @@ internal sealed class MainForm : Form
 				WriteIndented = true
 			}));
 		}
-		catch (Exception ex) when (((ex is IOException || ex is UnauthorizedAccessException) ? 1 : 0) != 0)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException or JsonException)
 		{
 			MessageBox.Show(this, "App preferences could not be saved.\n\n" + ex.Message, "Preference save failed", MessageBoxButtons.OK, MessageBoxIcon.Exclamation);
 		}
@@ -4720,7 +5038,7 @@ internal sealed class MainForm : Form
 				_restoreBackupButton.Enabled = !_isActive && File.Exists(_profilesBackupPath);
 			}
 		}
-		catch (Exception ex2) when (((ex2 is IOException || ex2 is UnauthorizedAccessException) ? 1 : 0) != 0)
+		catch (Exception ex2) when (ex2 is IOException or UnauthorizedAccessException or SecurityException or JsonException)
 		{
 			_saveIndicator.Text = "●  SAVE FAILED";
 			_saveIndicator.ForeColor = Color.FromArgb(255, 120, 105);
@@ -5759,7 +6077,7 @@ internal sealed class MainForm : Form
 			_gamepadMonitor.Start();
 			RefreshControllerDeviceLabel();
 		}
-		catch (Exception exception) when (exception is Win32Exception or DllNotFoundException or EntryPointNotFoundException)
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
 		{
 			Program.RecordRecoverableException(exception, "Dashboard controller input detection");
 			ReleaseGamepadMonitor();
@@ -6116,16 +6434,29 @@ internal sealed class MainForm : Form
 		}
 		if (!InvokeRequired)
 		{
-			action();
+			ExecuteUiCallbackSafely(action);
 			return;
 		}
 		try
 		{
-			BeginInvoke(action);
+			BeginInvoke(new Action(() => ExecuteUiCallbackSafely(action)));
 		}
 		catch (InvalidOperationException)
 		{
 			// The form can begin closing while an input event is being queued.
+		}
+	}
+
+	private static void ExecuteUiCallbackSafely(Action action)
+	{
+		try
+		{
+			action();
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			// An input callback must never take down the UI loop.
+			Program.RecordRecoverableException(exception, "Input/UI callback");
 		}
 	}
 
@@ -6139,14 +6470,7 @@ internal sealed class MainForm : Form
 			}
 			if (!IsMouseButtonOutput(_quickStopBind) && bind == ToTriggerBind(_quickStopBind))
 			{
-				if (base.IsHandleCreated)
-				{
-					BeginInvoke(ActivateQuickStop);
-				}
-				else
-				{
-					ActivateQuickStop();
-				}
+				ActivateQuickStop();
 			}
 			else
 			{

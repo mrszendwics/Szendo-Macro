@@ -379,11 +379,28 @@ internal static class DiscordMembershipGate
 
 	private static void SaveTokenCache(string refreshToken)
 	{
-		Directory.CreateDirectory(Path.GetDirectoryName(TokenCachePath)!);
 		string temporaryPath = TokenCachePath + ".tmp";
-		byte[] protectedData = Protect(Encoding.UTF8.GetBytes(refreshToken));
-		File.WriteAllBytes(temporaryPath, protectedData);
-		File.Move(temporaryPath, TokenCachePath, overwrite: true);
+		try
+		{
+			Directory.CreateDirectory(Path.GetDirectoryName(TokenCachePath)!);
+			byte[] protectedData = Protect(Encoding.UTF8.GetBytes(refreshToken));
+			File.WriteAllBytes(temporaryPath, protectedData);
+			File.Move(temporaryPath, TokenCachePath, overwrite: true);
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException or System.ComponentModel.Win32Exception)
+		{
+			// The session still works in memory if the token cache cannot be written.
+			try
+			{
+				if (File.Exists(temporaryPath))
+				{
+					File.Delete(temporaryPath);
+				}
+			}
+			catch
+			{
+			}
+		}
 	}
 
 	private static void DeleteTokenCache()

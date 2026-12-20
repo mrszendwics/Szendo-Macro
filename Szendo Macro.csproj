@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
+﻿<Project Sdk="Microsoft.NET.Sdk.WindowsDesktop">
   <PropertyGroup>
     <AssemblyName>Szendo Macro</AssemblyName>
     <GenerateAssemblyInfo>False</GenerateAssemblyInfo>
@@ -7,9 +7,9 @@
     <TargetFramework>net8.0-windows</TargetFramework>
     <Nullable>enable</Nullable>
     <PlatformTarget>x64</PlatformTarget>
-		<Version>1.5.90</Version>
-		<AssemblyVersion>1.5.90.0</AssemblyVersion>
-		<FileVersion>1.5.90.0</FileVersion>
+		<Version>2.0.0</Version>
+		<AssemblyVersion>2.0.0.0</AssemblyVersion>
+		<FileVersion>2.0.0.0</FileVersion>
   </PropertyGroup>
   <PropertyGroup>
     <LangVersion>12.0</LangVersion>
@@ -22,16 +22,16 @@
   <PropertyGroup Condition="'$(SzendoDevBuild)' == 'true'">
     <DefineConstants>$(DefineConstants);SZENDO_DEV_BUILD</DefineConstants>
     <AssemblyName>Szendo Macro Dev</AssemblyName>
-		<Version>1.5.90-dev</Version>
-		<AssemblyVersion>1.5.90.0</AssemblyVersion>
-		<FileVersion>1.5.90.0</FileVersion>
+		<Version>2.0.0-dev</Version>
+		<AssemblyVersion>2.0.0.0</AssemblyVersion>
+		<FileVersion>2.0.0.0</FileVersion>
   </PropertyGroup>
   <PropertyGroup Condition="'$(SzendoControllerBuild)' == 'true'">
     <DefineConstants>$(DefineConstants);SZENDO_CONTROLLER_BUILD</DefineConstants>
     <AssemblyName>Szendo Macro Controller</AssemblyName>
-		<Version>1.5.90-controller</Version>
-		<AssemblyVersion>1.5.90.0</AssemblyVersion>
-		<FileVersion>1.5.90.0</FileVersion>
+		<Version>2.0.0-controller</Version>
+		<AssemblyVersion>2.0.0.0</AssemblyVersion>
+		<FileVersion>2.0.0.0</FileVersion>
   </PropertyGroup>
   <ItemGroup Condition="'$(SzendoControllerBuild)' == 'true'">
     <PackageReference Include="SDL3-CS" Version="3.4.20" />

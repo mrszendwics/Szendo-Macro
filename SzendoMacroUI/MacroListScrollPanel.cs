@@ -256,6 +256,10 @@ internal sealed class MacroListScrollPanel : Panel
 		_scrollOffset = num;
 		foreach (KeyValuePair<Control, int> itemTopPosition in _itemTopPositions)
 		{
+			if (itemTopPosition.Key.IsDisposed)
+			{
+				continue;
+			}
 			itemTopPosition.Key.Top = itemTopPosition.Value - _scrollOffset;
 		}
 		Invalidate();

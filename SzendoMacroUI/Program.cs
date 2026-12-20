@@ -79,11 +79,42 @@ internal static class Program
 		};
 #endif
 		MainForm form = new MainForm(args.Any((string arg) => arg.Equals("--tray", StringComparison.OrdinalIgnoreCase)), licenseTier, licenseStatus);
+		bool startupUpdateHandled = false;
 		form.Shown += async delegate
 		{
-			if (await UpdateService.CheckAndStartSetupAsync())
+			if (startupUpdateHandled)
 			{
-				form.BeginInvoke((Action)(() => Application.Exit()));
+				return;
+			}
+			startupUpdateHandled = true;
+			try
+			{
+				if (!await UpdateService.CheckAndStartSetupAsync())
+				{
+					return;
+				}
+				if (form.IsDisposed || form.Disposing)
+				{
+					return;
+				}
+				if (!form.IsHandleCreated)
+				{
+					Application.Exit();
+					return;
+				}
+				try
+				{
+					form.BeginInvoke(new Action(Application.Exit));
+				}
+				catch (InvalidOperationException)
+				{
+					Application.Exit();
+				}
+			}
+			catch (Exception exception)
+			{
+				// The app must still open when the optional update check fails.
+				RecordRecoverableException(exception, "Startup update check");
 			}
 		};
 		Application.Run(form);

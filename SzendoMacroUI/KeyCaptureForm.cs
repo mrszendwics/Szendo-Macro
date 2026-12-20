@@ -110,9 +110,12 @@ internal sealed class KeyCaptureForm : Form
 				_inputHook = new KeyboardHook();
 				_inputHook.InputChanged += CaptureGlobalInput;
 			}
-			catch (Win32Exception ex)
+			catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
 			{
-				_inputInstructions.Text = "Global input capture unavailable: " + ex.Message;
+				if (!_inputInstructions.IsDisposed)
+				{
+					_inputInstructions.Text = "Global input capture unavailable: " + ex.Message;
+				}
 			}
 		};
 		base.FormClosed += delegate
@@ -137,9 +140,12 @@ internal sealed class KeyCaptureForm : Form
 				_gamepadMonitor.Failed += HandleGamepadFailure;
 				_gamepadMonitor.Start();
 			}
-			catch (Exception ex) when (((ex is DllNotFoundException || ex is EntryPointNotFoundException || ex is Win32Exception) ? 1 : 0) != 0)
+			catch (Exception ex) when (ex is not OutOfMemoryException and not StackOverflowException)
 			{
-				_inputInstructions.Text = "Controller input unavailable: " + ex.Message;
+				if (!_inputInstructions.IsDisposed)
+				{
+					_inputInstructions.Text = "Controller input unavailable: " + ex.Message;
+				}
 			}
 		};
 		base.FormClosed += delegate
@@ -181,21 +187,51 @@ internal sealed class KeyCaptureForm : Form
 		}
 	}
 
+	private void MarshalToUi(Action action)
+	{
+		if (IsDisposed || Disposing || !IsHandleCreated)
+		{
+			return;
+		}
+		try
+		{
+			if (InvokeRequired)
+			{
+				BeginInvoke(action);
+			}
+			else
+			{
+				action();
+			}
+		}
+		catch (InvalidOperationException)
+		{
+			// The capture dialog can close between an input event and this callback.
+		}
+	}
+
 	private void CaptureGamepad(TriggerBind bind, bool isDown)
 	{
-		if (isDown && !base.IsDisposed)
+		if (isDown)
 		{
-			CapturedTrigger = bind;
-			base.DialogResult = DialogResult.OK;
-			Close();
+			MarshalToUi(delegate
+			{
+				if (base.IsDisposed || base.DialogResult != DialogResult.None)
+				{
+					return;
+				}
+				CapturedTrigger = bind;
+				base.DialogResult = DialogResult.OK;
+				Close();
+			});
 		}
 	}
 
 	private void CaptureGlobalInput(TriggerBind bind, bool isDown)
 	{
-		if (isDown && !base.IsDisposed && base.IsHandleCreated)
+		if (isDown)
 		{
-			BeginInvoke(delegate
+			MarshalToUi(delegate
 			{
 				ApplyCapturedInput(bind);
 			});
@@ -264,7 +300,13 @@ internal sealed class KeyCaptureForm : Form
 
 	private void HandleGamepadFailure(Exception exception)
 	{
-		_inputInstructions.Text = "Controller input stopped: " + exception.Message;
+		MarshalToUi(delegate
+		{
+			if (!_inputInstructions.IsDisposed)
+			{
+				_inputInstructions.Text = "Controller input stopped: " + exception.Message;
+			}
+		});
 	}
 
 	private void WatchMouseButtons(Control control)

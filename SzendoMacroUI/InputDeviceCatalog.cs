@@ -41,9 +41,29 @@ internal static class InputDeviceCatalog
 	[return: MarshalAs(UnmanagedType.Bool)]
 	private static extern bool GetHidProductString(SafeFileHandle device, IntPtr buffer, int bufferLength);
 
-	public static string GetKeyboardSummary() => GetRegistryKnownDeviceName(RawKeyboard) ?? GetSummary(RawKeyboard, "Keyboard");
+	public static string GetKeyboardSummary()
+	{
+		try
+		{
+			return GetRegistryKnownDeviceName(RawKeyboard) ?? GetSummary(RawKeyboard, "Keyboard");
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			return "Keyboard not detected";
+		}
+	}
 
-	public static string GetMouseSummary() => GetSummary(RawMouse, "Mouse");
+	public static string GetMouseSummary()
+	{
+		try
+		{
+			return GetSummary(RawMouse, "Mouse");
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			return "Mouse not detected";
+		}
+	}
 
 	private static string GetSummary(uint type, string fallback)
 	{
@@ -112,8 +132,9 @@ internal static class InputDeviceCatalog
 					|| name.Contains("keypad", StringComparison.OrdinalIgnoreCase));
 			return preferred.FirstOrDefault() ?? names.First();
 		}
-		catch (Exception exception) when (exception is DllNotFoundException or EntryPointNotFoundException or ExternalException or ArgumentException or IndexOutOfRangeException)
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
 		{
+			// Device discovery can fail on unusual HID stacks; never let it stop the app from starting.
 			return fallback + " not detected";
 		}
 	}
@@ -187,7 +208,7 @@ internal static class InputDeviceCatalog
 				return "SteelSeries Apex Pro Mini Wireless";
 			}
 		}
-		catch (Exception exception) when (exception is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
 		{
 			// Keep the generic HID fallback when the device registry cannot be read.
 		}

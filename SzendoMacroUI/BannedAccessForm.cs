@@ -111,7 +111,17 @@ internal sealed class BannedAccessForm : Form
 			ActiveLinkColor = Color.White,
 			VisitedLinkColor = Color.FromArgb(77, 220, 115)
 		};
-		link.LinkClicked += (_, _) => Process.Start(new ProcessStartInfo(DefaultAppealUrl) { UseShellExecute = true });
+		link.LinkClicked += (_, _) =>
+		{
+			try
+			{
+				Process.Start(new ProcessStartInfo(DefaultAppealUrl) { UseShellExecute = true });
+			}
+			catch
+			{
+				MessageBox.Show(this, "The invite link could not be opened. Join the Szendo Tweaks Discord server manually.", "Could not open link", MessageBoxButtons.OK, MessageBoxIcon.Information);
+			}
+		};
 		Controls.Add(link);
 
 		Button close = new Button

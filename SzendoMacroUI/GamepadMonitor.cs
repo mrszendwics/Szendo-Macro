@@ -152,11 +152,15 @@ internal sealed class GamepadMonitor : IDisposable
 		_getState = null;
 	#else
 		_getState = XInputGetState ?? throw new DllNotFoundException("Windows does not provide a compatible XInput library. Keyboard and mouse input can still be used; controller bindings are unavailable.");
-		XInputState state;
-		uint num = _getState(0u, out state);
-		if (num != 0 && num != 1167)
+		// Probe without failing startup: some controller drivers report transient
+		// XInput errors even though the app and keyboard/mouse input work fine.
+		try
 		{
-			throw new Win32Exception((int)num);
+			_getState(0u, out _);
+		}
+		catch
+		{
+			// Polling retries on the next tick.
 		}
 	#endif
 	}
@@ -184,7 +188,13 @@ internal sealed class GamepadMonitor : IDisposable
 		catch (Exception exception)
 		{
 			_pollIntervalMs = Timeout.Infinite;
-			_timer.Change(Timeout.Infinite, Timeout.Infinite);
+			try
+			{
+				_timer.Change(Timeout.Infinite, Timeout.Infinite);
+			}
+			catch (ObjectDisposedException)
+			{
+			}
 			try
 			{
 				this.Failed?.Invoke(exception);
@@ -199,7 +209,13 @@ internal sealed class GamepadMonitor : IDisposable
 			Volatile.Write(ref _polling, 0);
 			if (!_disposed && _pollIntervalMs != Timeout.Infinite)
 			{
-				_timer.Change(_pollIntervalMs, _pollIntervalMs);
+				try
+				{
+					_timer.Change(_pollIntervalMs, _pollIntervalMs);
+				}
+				catch (ObjectDisposedException)
+				{
+				}
 			}
 		}
 	}
@@ -219,11 +235,24 @@ internal sealed class GamepadMonitor : IDisposable
 				continue;
 			}
 			XInputState state;
-			uint num = _getState!((uint)i, out state);
+			uint num;
+			try
+			{
+				num = _getState!((uint)i, out state);
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				// A flaky controller driver must not permanently stop polling.
+				_connected[i] = false;
+				continue;
+			}
 			switch (num)
 			{
 			default:
-				throw new Win32Exception((int)num);
+				// Treat every non-zero XInput result as "no controller in this slot"
+				// instead of failing the whole input listener.
+				_connected[i] = false;
+				break;
 			case 0u:
 			{
 				_connected[i] = true;

@@ -58,6 +58,10 @@ internal static class DiscordRichPresence
 		catch (OperationCanceledException)
 		{
 		}
+		catch
+		{
+			// Rich Presence must never surface as an unobserved background task error.
+		}
 		finally
 		{
 			lock (Sync)
