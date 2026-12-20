@@ -14,11 +14,6 @@ internal static class InstalledUninstaller
     private const string RunKey = "Software\\Microsoft\\Windows\\CurrentVersion\\Run";
     private const string StartupValueName = "Szendo Macro";
     private const string LegacyStartupValueName = "SZENDO Macro Premium";
-    private const int MoveFileDelayUntilReboot = 4;
-
-    [DllImport("kernel32.dll", EntryPoint = "MoveFileExW", CharSet = CharSet.Unicode, SetLastError = true)]
-    [return: MarshalAs(UnmanagedType.Bool)]
-    private static extern bool MoveFileEx(string existingFileName, string? newFileName, int flags);
 
     public static void Run()
     {
@@ -73,21 +68,15 @@ internal static class InstalledUninstaller
             throw new FileNotFoundException("The installed Szendo Macro executable was not found.", currentExecutable);
         }
 
-        if (!MoveFileEx(currentExecutable, null, MoveFileDelayUntilReboot))
+        string quotedDirectory = installDirectory.Replace("\"", "\"\"");
+        Process.Start(new ProcessStartInfo
         {
-            throw new Win32Exception(Marshal.GetLastWin32Error(), "Windows could not schedule the running application for removal.");
-        }
-
-        foreach (string file in Directory.GetFiles(installDirectory))
-        {
-            if (!string.Equals(Path.GetFullPath(file), currentExecutable, StringComparison.OrdinalIgnoreCase))
-            {
-                MoveFileEx(file, null, MoveFileDelayUntilReboot);
-            }
-        }
-
-        // Windows removes the directory once the scheduled files are gone.
-        MoveFileEx(installDirectory, null, MoveFileDelayUntilReboot);
+            FileName = "cmd.exe",
+            Arguments = $"/d /c timeout /t 2 /nobreak >nul & rmdir /s /q \"{quotedDirectory}\"",
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            WindowStyle = ProcessWindowStyle.Hidden
+        });
     }
 
     private static void RemoveShortcuts()
