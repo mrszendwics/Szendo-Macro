@@ -1,4 +1,4 @@
-1945E81450F0BDABC523837E01C834AA7553E4B10160D0C8429276CC02AA5F72
+18B9F67665FD42C5A13BCF6B53736ECED77FD1DC09D1BEF51F290DE4BE3E2D20
 
 # The setup executable is distributed as a GitHub Release asset because GitHub
 # rejects normal repository files larger than 100 MB. Generate its checksum

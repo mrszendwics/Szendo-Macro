@@ -36,6 +36,7 @@ internal sealed record UpdateInstallResult(bool Success, string Message);
 internal static class UpdateService
 {
 	private const string LatestReleaseApi = "https://api.github.com/repos/mrszendwics/Szendo-Macro/releases/latest";
+	private const string UpdateFilePrefix = "SzendoMacro-Update-";
 	private const long MinimumSetupSize = 50_000_000L;
 	private static readonly TimeSpan ApiTimeout = TimeSpan.FromSeconds(20);
 	private static readonly TimeSpan DownloadTimeout = TimeSpan.FromMinutes(30);
@@ -164,8 +165,9 @@ internal static class UpdateService
 
 	public static async Task<UpdateInstallResult> InstallUpdateAsync(UpdateRelease release, IProgress<UpdateProgress>? progress = null, CancellationToken cancellationToken = default)
 	{
-		string partPath = Path.Combine(Path.GetTempPath(), "SzendoMacro-Update-" + release.Version.ToString(3) + ".exe.part");
-		string updatePath = Path.Combine(Path.GetTempPath(), "SzendoMacro-Update-" + release.Version.ToString(3) + ".exe");
+		CleanupDownloadedInstallers();
+		string partPath = Path.Combine(Path.GetTempPath(), UpdateFilePrefix + release.Version.ToString(3) + ".exe.part");
+		string updatePath = Path.Combine(Path.GetTempPath(), UpdateFilePrefix + release.Version.ToString(3) + ".exe");
 		try
 		{
 			if (!Uri.TryCreate(release.DownloadUrl, UriKind.Absolute, out Uri? downloadUri) || (downloadUri.Scheme != Uri.UriSchemeHttps && downloadUri.Scheme != Uri.UriSchemeHttp))
@@ -286,6 +288,8 @@ internal static class UpdateService
 	{
 		try
 		{
+			// Remove any setup file left behind by a previous update before checking again.
+			CleanupDownloadedInstallers();
 			// Never auto-install in development or controller builds.
 			if (AppBuild.IsDeveloperBuild || AppBuild.IsControllerBuild)
 			{
@@ -310,6 +314,34 @@ internal static class UpdateService
 			// Updating is optional; a network outage must never stop the macro from starting.
 			Program.RecordRecoverableException(exception, "Startup update check");
 			return false;
+		}
+	}
+
+	/// <summary>
+	/// Deletes updater setup downloads from the temp folder. The app only keeps these
+	/// files while an update is being installed, so any leftover copy is removed on
+	/// startup and before a new download to free the ~309 MB disk space.
+	/// </summary>
+	public static void CleanupDownloadedInstallers()
+	{
+		try
+		{
+			string tempDirectory = Path.GetTempPath();
+			foreach (string file in Directory.EnumerateFiles(tempDirectory, UpdateFilePrefix + "*"))
+			{
+				try
+				{
+					File.Delete(file);
+				}
+				catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+				{
+					// The setup that launched this app may still be shutting down; its own
+					// self-delete or the next startup removes the file.
+				}
+			}
+		}
+		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+		{
 		}
 	}
 

@@ -52,6 +52,16 @@ internal static class Program
 
 	private static void RunApplication(string[] args)
 	{
+		try
+		{
+			// A previous auto-update downloads a ~309 MB setup into temp. Once the new
+			// version is running, remove that setup file so it does not stay on disk.
+			UpdateService.CleanupDownloadedInstallers();
+		}
+		catch (Exception exception)
+		{
+			RecordRecoverableException(exception, "Cleaning up downloaded update setup");
+		}
 		if (!PolicyConsent.EnsureAccepted())
 		{
 			return;
