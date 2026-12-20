@@ -459,7 +459,11 @@ internal sealed class MainForm : Form
 
 	private OutputBind _resetBuildingBind = new OutputBind(OutputKind.MouseWheelDown);
 
-	private OutputBind _quickStopBind = OutputBind.Keyboard(Keys.F8);
+	private static readonly OutputBind DefaultQuickStopBind = OutputBind.Keyboard(Keys.F8);
+
+	private OutputBind _quickStopBind = DefaultQuickStopBind;
+
+	private bool _legacyMouseToggleCleared;
 
 	private RoundedButton? _dragTriggerButton;
 
@@ -583,6 +587,10 @@ internal sealed class MainForm : Form
 		Font = new Font(Palette.FontFamily, 9.5f, FontStyle.Regular, GraphicsUnit.Point);
 		BuildInterface();
 		ApplyLanguageUi();
+		if (_legacyMouseToggleCleared)
+		{
+			SaveSettings();
+		}
 		_dashboardWheelTimer.Tick += delegate
 		{
 			_dashboardWheelTimer.Stop();
@@ -4500,6 +4508,17 @@ internal sealed class MainForm : Form
 		{
 			_activeProfile = _profiles.Keys.First();
 		}
+		// Older builds allowed binding the Start / Stop (Toggle All) hotkey to a mouse
+		// button. Mouse buttons are no longer accepted for this hotkey, so clear any
+		// legacy mouse bind left in saved profiles and restore the safe F8 default.
+		_legacyMouseToggleCleared = false;
+		foreach (MacroSettingsFile profile in _profiles.Values)
+		{
+			if (ClearLegacyMouseQuickStop(profile))
+			{
+				_legacyMouseToggleCleared = true;
+			}
+		}
 		ApplySettings(_profiles[_activeProfile]);
 	}
 
@@ -4949,7 +4968,7 @@ internal sealed class MainForm : Form
 			_resetBuildingTrigger = (settings.ResetBuildingActivationTrigger.HasValue ? ReadConfiguredTrigger(settings.ResetBuildingActivationTriggerKind, settings.ResetBuildingActivationTrigger.Value, settings.ResetBuildingActivationTriggerGamepadButton, settings.ResetBuildingActivationTriggerGamepadIndex, TriggerBind.Keyboard(Keys.F6)) : TriggerBind.Keyboard(Keys.F6));
 			_resetBuildingEditBind = ((settings.ResetBuildingEditBindKind.HasValue && settings.ResetBuildingEditBindKey.HasValue) ? ReadOutputBind(settings.ResetBuildingEditBindKind.Value, settings.ResetBuildingEditBindKey.Value, OutputBind.Keyboard(Keys.Q)) : OutputBind.Keyboard(ReadLegacyResetEditKey(settings.ResetBuildingTrigger)));
 			_resetBuildingBind = ReadOutputBind(settings.ResetBuildingBindKind, settings.ResetBuildingBindKey, new OutputBind(OutputKind.MouseWheelDown));
-			_quickStopBind = ReadOutputBind(settings.QuickStopKind, settings.QuickStopKey, OutputBind.Keyboard(Keys.F8));
+			_quickStopBind = SanitizeQuickStopBind(ReadOutputBind(settings.QuickStopKind, settings.QuickStopKey, DefaultQuickStopBind));
 			foreach (KeyValuePair<MacroMode, RoundedButton> navButton in _navButtons)
 			{
 				navButton.Value.MacroSelected = _selectedModes.Contains(navButton.Key);
@@ -5291,6 +5310,27 @@ internal sealed class MainForm : Form
 				SetStatus();
 			}
 		}
+	}
+
+	private static bool IsMouseButtonOutput(OutputBind bind)
+	{
+		return bind.Kind is OutputKind.MouseLeft or OutputKind.MouseRight or OutputKind.MouseMiddle or OutputKind.MouseX1 or OutputKind.MouseX2;
+	}
+
+	private static OutputBind SanitizeQuickStopBind(OutputBind bind)
+	{
+		return IsMouseButtonOutput(bind) ? DefaultQuickStopBind : bind;
+	}
+
+	private static bool ClearLegacyMouseQuickStop(MacroSettingsFile settings)
+	{
+		if (settings.QuickStopKind is (int)OutputKind.MouseLeft or (int)OutputKind.MouseRight or (int)OutputKind.MouseMiddle or (int)OutputKind.MouseX1 or (int)OutputKind.MouseX2)
+		{
+			settings.QuickStopKind = (int)OutputKind.Keyboard;
+			settings.QuickStopKey = (int)Keys.F8;
+			return true;
+		}
+		return false;
 	}
 
 	private void UpdateQuickStopCaption()
@@ -5638,7 +5678,7 @@ internal sealed class MainForm : Form
 		{
 			list.Add((_resetBuildingTrigger, MacroMode.ResetBuilding));
 		}
-		if (IsBindSet(_quickStopBind))
+		if (IsBindSet(_quickStopBind) && !IsMouseButtonOutput(_quickStopBind))
 		{
 			TriggerBind toggleBind = ToTriggerBind(_quickStopBind);
 			string[] array = (from item in list
@@ -6097,7 +6137,7 @@ internal sealed class MainForm : Form
 			{
 				return;
 			}
-			if (bind == ToTriggerBind(_quickStopBind))
+			if (!IsMouseButtonOutput(_quickStopBind) && bind == ToTriggerBind(_quickStopBind))
 			{
 				if (base.IsHandleCreated)
 				{
