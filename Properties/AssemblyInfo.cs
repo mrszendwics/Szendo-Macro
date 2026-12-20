@@ -15,6 +15,7 @@ using System.Runtime.Versioning;
 #else
 [assembly: AssemblyFileVersion("2.0.0.0")]
 [assembly: AssemblyInformationalVersion("2.0.0")]
+[assembly: AssemblyVersion("2.0.0.0")]
 [assembly: AssemblyProduct("Szendo Macro")]
 [assembly: AssemblyTitle("Szendo Macro")]
 #endif

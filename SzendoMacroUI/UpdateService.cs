@@ -45,7 +45,19 @@ internal static class UpdateService
 	{
 		get
 		{
-			Version? assemblyVersion = Assembly.GetEntryAssembly()?.GetName().Version;
+			Assembly? entryAssembly = Assembly.GetEntryAssembly();
+			Version? assemblyVersion = entryAssembly?.GetName().Version;
+			if (assemblyVersion == null || (assemblyVersion.Major == 0 && assemblyVersion.Minor == 0 && assemblyVersion.Build <= 0))
+			{
+				// Some single-file publish configurations report a 0.0.0.0 assembly version.
+				// Fall back to the informational version so the updater never re-offers
+				// the already installed release in a loop.
+				string? informationalVersion = entryAssembly?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion;
+				if (TryParseVersion(informationalVersion ?? string.Empty, out Version? parsedVersion) && parsedVersion != null)
+				{
+					assemblyVersion = parsedVersion;
+				}
+			}
 			return NormalizeVersion(assemblyVersion ?? new Version(0, 0, 0));
 		}
 	}

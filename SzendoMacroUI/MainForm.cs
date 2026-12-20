@@ -357,6 +357,8 @@ internal sealed class MainForm : Form
 
 	private RoundedPanel? _licensePanel;
 
+	private RoundedPanel? _updatePanel;
+
 	private RoundedButton? _restoreBackupButton;
 
 	private Label? _licenseStatusLabel;
@@ -3326,7 +3328,9 @@ internal sealed class MainForm : Form
 	{
 		Panel panel = CreatePage("Settings", AppBuild.IsDeveloperBuild ? "DEV BUILD · All modules and configuration unlocked." : "Discord roles sync automatically: VIP unlocks Reset Building; Booster, Owner, and Dev unlock Settings.", AppBuild.IsDeveloperBuild ? "DEVELOPER ACCESS" : "RANK ACCESS");
 		panel.BackColor = Palette.Background;
-		RoundedPanel roundedPanel = MakeCard(0, 94, 940, 112, Palette.Card);
+		panel.AutoScroll = true;
+		panel.AutoScrollMinSize = new Size(0, 686);
+		RoundedPanel roundedPanel = MakeCard(0, 84, 940, 110, Palette.Card);
 		roundedPanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 		roundedPanel.Controls.Add(new Label
 		{
@@ -3402,7 +3406,7 @@ internal sealed class MainForm : Form
 		_licensedSettingsControls.Add(customizeThemeButton);
 		panel.Controls.Add(roundedPanel);
 		_ownerSettingsSections.Add(roundedPanel);
-		RoundedPanel roundedPanel2 = MakeCard(0, 222, 940, 170, Palette.Card);
+		RoundedPanel roundedPanel2 = MakeCard(0, 202, 940, 156, Palette.Card);
 		roundedPanel2.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 		roundedPanel2.Controls.Add(new Label
 		{
@@ -3492,7 +3496,7 @@ internal sealed class MainForm : Form
 		_licensedSettingsControls.Add(_discordRichPresenceCheck);
 		panel.Controls.Add(roundedPanel2);
 		_ownerSettingsSections.Add(roundedPanel2);
-		RoundedPanel roundedPanel3 = MakeCard(0, 408, 940, 108, Palette.Card);
+		RoundedPanel roundedPanel3 = MakeCard(0, 366, 940, 92, Palette.Card);
 		roundedPanel3.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 		roundedPanel3.Controls.Add(new Label
 		{
@@ -3515,7 +3519,7 @@ internal sealed class MainForm : Form
 		_restoreBackupButton = new RoundedButton
 		{
 			Anchor = (AnchorStyles.Top | AnchorStyles.Right),
-			Location = new Point(730, 33),
+			Location = new Point(730, 25),
 			Size = new Size(190, 42),
 			Text = "RESTORE BACKUP",
 			FillColor = Palette.CardAlt,
@@ -3532,7 +3536,8 @@ internal sealed class MainForm : Form
 		roundedPanel3.Controls.Add(_restoreBackupButton);
 		panel.Controls.Add(roundedPanel3);
 		_ownerSettingsSections.Add(roundedPanel3);
-		RoundedPanel updatePanel = MakeCard(0, 700, 940, 86, Palette.Card);
+		RoundedPanel updatePanel = MakeCard(0, 582, 940, 86, Palette.Card);
+		_updatePanel = updatePanel;
 		updatePanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 		updatePanel.Controls.Add(new Label
 		{
@@ -3583,13 +3588,13 @@ internal sealed class MainForm : Form
 		};
 		updatePanel.Controls.Add(_updateButton);
 		panel.Controls.Add(updatePanel);
-		RoundedPanel licensePanel = MakeCard(0, 532, 940, 152, Palette.Card);
+		RoundedPanel licensePanel = MakeCard(0, 466, 940, 108, Palette.Card);
 		_licensePanel = licensePanel;
 		licensePanel.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
 		licensePanel.Controls.Add(new Label
 		{
 			AutoSize = true,
-			Location = new Point(22, 16),
+			Location = new Point(22, 14),
 			Text = "DISCORD LOGIN & RANK",
 			ForeColor = Palette.Muted,
 			Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold),
@@ -3598,7 +3603,7 @@ internal sealed class MainForm : Form
 		_licenseStatusLabel = new Label
 		{
 			AutoSize = false,
-			Location = new Point(22, 38),
+			Location = new Point(22, 34),
 			Size = new Size(850, 22),
 			ForeColor = Palette.White,
 			Font = new Font(Palette.FontFamily, 8.5f, FontStyle.Bold),
@@ -3608,7 +3613,7 @@ internal sealed class MainForm : Form
 		_activateLicenseButton = new RoundedButton
 		{
 			Anchor = AnchorStyles.Top | AnchorStyles.Right,
-			Location = new Point(704, 70),
+			Location = new Point(704, 56),
 			Size = new Size(212, 34),
 			Text = "SIGN IN / REFRESH RANK",
 			FillColor = Palette.Green,
@@ -3624,8 +3629,10 @@ internal sealed class MainForm : Form
 		licensePanel.Controls.Add(_activateLicenseButton);
 		licensePanel.Controls.Add(new Label
 		{
-			AutoSize = true,
-			Location = new Point(22, 116),
+			AutoSize = false,
+			AutoEllipsis = true,
+			Location = new Point(22, 64),
+			Size = new Size(660, 34),
 			Text = AppBuild.IsDeveloperBuild
 				? "Developer build: all features are unlocked locally; no sign-in or license key is needed."
 				: "Discord sign-in is the rank login. The encrypted session is reused locally; role changes sync automatically every 10 minutes.",
@@ -3639,7 +3646,7 @@ internal sealed class MainForm : Form
 		_resetDefaultsButton = new RoundedButton
 		{
 			Anchor = (AnchorStyles.Top | AnchorStyles.Right),
-			Location = new Point(552, 33),
+			Location = new Point(552, 25),
 			Size = new Size(166, 42),
 			Text = "RESET DEFAULTS",
 			FillColor = Palette.CardAlt,
@@ -3785,9 +3792,14 @@ internal sealed class MainForm : Form
 				? "VIP includes Reset Building. Free macro binds remain configurable. Booster, Owner, or Dev is required to open Settings."
 				: "Free macro binds and delays remain configurable. A Discord Booster, Owner, or Dev role unlocks Settings.";
 		}
+		bool licensePanelVisible = !AppBuild.IsDeveloperBuild;
 		if (_licensePanel != null)
 		{
-			_licensePanel.Location = new Point(0, settingsUnlocked ? 532 : 198);
+			_licensePanel.Location = new Point(0, settingsUnlocked ? 466 : 190);
+		}
+		if (_updatePanel != null)
+		{
+			_updatePanel.Location = new Point(0, licensePanelVisible ? (settingsUnlocked ? 582 : 314) : 466);
 		}
 		if (_resetDefaultsButton != null)
 		{
