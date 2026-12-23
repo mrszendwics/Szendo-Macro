@@ -26,7 +26,10 @@ internal static class DiscordMembershipGate
 	private const string DevRoleId = "1570833125930442862";
 	private const string SzendoSoldiersRoleId = "1467932970005430481";
 	private const string BannedRetardRoleId = "1571981264909504542";
+	private const string UnbanRoleId = "1585102824109379604";
 	private const string BetaTesterRoleId = "1582807156888174603";
+	private const string FullAccessRoleId1 = "1571908665735250011";
+	private const string FullAccessRoleId2 = "1584445254462083083";
 	private const string HelperRoleId = "1571907418634457128";
 	private const string SrModRoleId = "1489235285509279766";
 	private const string AdminRoleId = "1582519260780175440";
@@ -148,13 +151,16 @@ internal static class DiscordMembershipGate
 			}
 		}
 		// Szendo Soldiers is intentionally a base role; it never grants VIP,
-		// Booster, Owner, or Dev access. The banned role always wins over every
-		// other role and blocks the application before the main window opens.
-		if (roleIds.Contains(BannedRetardRoleId))
+		// Booster, Owner, or Dev access. The banned role blocks the application
+		// before the main window opens, unless the unban role clears it.
+		bool hasUnbanRole = roleIds.Contains(UnbanRoleId);
+		if (roleIds.Contains(BannedRetardRoleId) && !hasUnbanRole)
 		{
 			return new DeviceAccessResult(false, "You have been banned from Szendo Macro. You can appeal here: " + InviteUrl, LicenseTier.None);
 		}
 		HasFullAccessRole = roleIds.Contains(BetaTesterRoleId)
+			|| roleIds.Contains(FullAccessRoleId1)
+			|| roleIds.Contains(FullAccessRoleId2)
 			|| roleIds.Contains(SrModRoleId)
 			|| roleIds.Contains(AdminRoleId);
 		HasResetBuildingRole = roleIds.Contains(HelperRoleId);

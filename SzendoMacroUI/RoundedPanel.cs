@@ -32,6 +32,18 @@ internal sealed class RoundedPanel : Panel
 		BackColor = Color.Transparent;
 	}
 
+	protected override CreateParams CreateParams
+	{
+		get
+		{
+			CreateParams createParams = base.CreateParams;
+			// Do not let the card's own background painting bleed over its child
+			// labels and buttons; this cuts flicker and work while lists scroll.
+			createParams.Style |= 0x02000000;
+			return createParams;
+		}
+	}
+
 	protected override void OnPaintBackground(PaintEventArgs e)
 	{
 		base.OnPaintBackground(e);

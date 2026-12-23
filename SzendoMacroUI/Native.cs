@@ -131,8 +131,14 @@ internal static class Native
 	public static extern uint SendInput(uint inputCount, ref INPUT inputs, int size);
 
 	[DllImport("user32.dll")]
+	public static extern short GetAsyncKeyState(int vKey);
+
+	[DllImport("user32.dll")]
 	public static extern bool ReleaseCapture();
 
 	[DllImport("user32.dll")]
 	public static extern nint SendMessage(nint hWnd, int message, nint wParam, nint lParam);
+
+	[DllImport("user32.dll", SetLastError = true)]
+	public static extern bool ScrollWindowEx(nint hWnd, int dx, int dy, nint prcScroll, nint prcClip, nint hrgnUpdate, nint prcUpdate, uint flags);
 }

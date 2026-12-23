@@ -24,9 +24,13 @@ internal sealed class MainForm : Form
 
 	private const int PickupMinimumRepeatDelayMs = 25;
 
+	private const int AutoPlaceMinimumRepeatDelayMs = 25;
+
+	private const int DefaultMacroDelayMs = 1;
+
 	private sealed class MacroSettingsFile
 	{
-		public int DelayMs { get; set; } = 40;
+		public int DelayMs { get; set; } = DefaultMacroDelayMs;
 
 		public int? DragDelayMs { get; set; }
 
@@ -311,14 +315,14 @@ internal sealed class MainForm : Form
 
 	private readonly Dictionary<MacroMode, int> _modeDelays = new Dictionary<MacroMode, int>
 	{
-		[MacroMode.Drag] = 40,
-		[MacroMode.Pickup] = 0,
-		[MacroMode.PickaxeEdit] = 40,
-		[MacroMode.ShotgunEdit] = 40,
-		[MacroMode.SprintEdit] = 40,
-		[MacroMode.AutoPlace] = 40,
-		[MacroMode.ResetBuilding] = 40,
-		[MacroMode.DoubleEdit] = 0
+		[MacroMode.Drag] = DefaultMacroDelayMs,
+		[MacroMode.Pickup] = DefaultMacroDelayMs,
+		[MacroMode.PickaxeEdit] = DefaultMacroDelayMs,
+		[MacroMode.ShotgunEdit] = DefaultMacroDelayMs,
+		[MacroMode.SprintEdit] = DefaultMacroDelayMs,
+		[MacroMode.AutoPlace] = DefaultMacroDelayMs,
+		[MacroMode.ResetBuilding] = DefaultMacroDelayMs,
+		[MacroMode.DoubleEdit] = DefaultMacroDelayMs
 	};
 
 	private readonly Dictionary<MacroMode, string> _macroNames = new Dictionary<MacroMode, string>
@@ -517,6 +521,18 @@ internal sealed class MainForm : Form
 
 	private bool _isActive;
 
+	private RoundedButton? _minimizeWindowButton;
+
+	private RoundedButton? _fullscreenWindowButton;
+
+	private RoundedButton? _closeWindowButton;
+
+	private Rectangle _windowedBounds;
+
+	private bool _isFullscreen;
+
+	private bool _topMostBeforeFullscreen;
+
 	private readonly System.Windows.Forms.Timer _membershipCheckTimer = new System.Windows.Forms.Timer();
 
 	private readonly Image? _brandLogo;
@@ -603,6 +619,10 @@ internal sealed class MainForm : Form
 		BackColor = Palette.Border;
 		Font = new Font(Palette.FontFamily, 9.5f, FontStyle.Regular, GraphicsUnit.Point);
 		BuildInterface();
+		// ApplySettings ran before the pages existed, so sync every bind button
+		// (including the Auto Place building triggers and Pickup cards) with the
+		// loaded profile once the controls are built.
+		ApplySettings(_profiles[_activeProfile]);
 		ApplyLanguageUi();
 		if (_legacyMouseToggleCleared)
 		{
@@ -619,15 +639,15 @@ internal sealed class MainForm : Form
 		{
 			state.DelayTimer.Tick += delegate
 			{
-				DelayTimerTick(state.Mode);
+				RunTimerTickSafely(state.Mode, "Delay", () => DelayTimerTick(state.Mode));
 			};
 			state.PulseTimer.Tick += delegate
 			{
-				PulseTimerTick(state.Mode);
+				RunTimerTickSafely(state.Mode, "Pulse", () => PulseTimerTick(state.Mode));
 			};
 			state.RepeatTimer.Tick += delegate
 			{
-				RepeatTimerTick(state.Mode);
+				RunTimerTickSafely(state.Mode, "Repeat", () => RepeatTimerTick(state.Mode));
 			};
 		}
 		_membershipCheckTimer.Interval = 600000;
@@ -790,7 +810,7 @@ internal sealed class MainForm : Form
 	protected override void OnSizeChanged(EventArgs e)
 	{
 		base.OnSizeChanged(e);
-		RoundedGeometry.UpdateRegion(this, Palette.ScaleCornerRadius(12));
+		RoundedGeometry.UpdateRegion(this, _isFullscreen ? 0 : Palette.ScaleCornerRadius(12));
 	}
 
 	private static Image? LoadBrandLogo()
@@ -1145,9 +1165,71 @@ internal sealed class MainForm : Form
 			SaveSettings(manual: true);
 		};
 		obj.Controls.Add(roundedButton);
-		obj.Controls.Add(CreateWindowButton("—", new Point(1344, 20), close: false));
-		obj.Controls.Add(CreateWindowButton("×", new Point(1384, 20), close: true));
+		_minimizeWindowButton = CreateWindowButton("—", Point.Empty, close: false);
+		_fullscreenWindowButton = CreateWindowButton("□", Point.Empty, close: false, fullscreen: true);
+		_closeWindowButton = CreateWindowButton("×", Point.Empty, close: true);
+		obj.Controls.Add(_minimizeWindowButton);
+		obj.Controls.Add(_fullscreenWindowButton);
+		obj.Controls.Add(_closeWindowButton);
+		obj.SizeChanged += delegate { PositionWindowButtons(obj); };
+		PositionWindowButtons(obj);
 		return obj;
+	}
+
+	private void PositionWindowButtons(Control header)
+	{
+		if (_minimizeWindowButton == null || _fullscreenWindowButton == null || _closeWindowButton == null)
+		{
+			return;
+		}
+		int margin = Math.Max(6, _closeWindowButton.Width / 4);
+		int gap = Math.Max(4, _closeWindowButton.Width / 5);
+		int top = Math.Max(6, (_closeWindowButton.Height * 2) / 7);
+		int right = header.ClientSize.Width - margin;
+		if (right <= margin)
+		{
+			return;
+		}
+		_closeWindowButton.Location = new Point(right - _closeWindowButton.Width, top);
+		right = _closeWindowButton.Left - gap;
+		_fullscreenWindowButton.Location = new Point(right - _fullscreenWindowButton.Width, top);
+		right = _fullscreenWindowButton.Left - gap;
+		_minimizeWindowButton.Location = new Point(right - _minimizeWindowButton.Width, top);
+	}
+
+	private void ToggleFullscreen()
+	{
+		if (_isFullscreen)
+		{
+			_isFullscreen = false;
+			base.WindowState = FormWindowState.Normal;
+			base.TopMost = _topMostBeforeFullscreen;
+			if (_windowedBounds.Width > 0 && _windowedBounds.Height > 0)
+			{
+				base.Bounds = _windowedBounds;
+			}
+		}
+		else
+		{
+			_windowedBounds = base.WindowState == FormWindowState.Normal ? base.Bounds : base.RestoreBounds;
+			_topMostBeforeFullscreen = base.TopMost;
+			_isFullscreen = true;
+			base.WindowState = FormWindowState.Normal;
+			base.TopMost = true;
+			base.Bounds = Screen.FromControl(this).Bounds;
+		}
+		UpdateFullscreenButton();
+		RoundedGeometry.UpdateRegion(this, _isFullscreen ? 0 : Palette.ScaleCornerRadius(12));
+	}
+
+	private void UpdateFullscreenButton()
+	{
+		if (_fullscreenWindowButton != null && !_fullscreenWindowButton.IsDisposed)
+		{
+			_fullscreenWindowButton.Text = _isFullscreen ? "❐" : "□";
+			_fullscreenWindowButton.AccessibleName = _isFullscreen ? "Exit fullscreen" : "Fullscreen";
+			_toolTip.SetToolTip(_fullscreenWindowButton, _isFullscreen ? "Exit fullscreen" : "Fullscreen");
+		}
 	}
 
 	private ToolStripMenuItem AddProfileMenuItem(string text, Action action)
@@ -1364,7 +1446,7 @@ internal sealed class MainForm : Form
 		UpdateBounds(null, EventArgs.Empty);
 	}
 
-	private RoundedButton CreateWindowButton(string text, Point location, bool close)
+	private RoundedButton CreateWindowButton(string text, Point location, bool close, bool fullscreen = false)
 	{
 		RoundedButton roundedButton = new RoundedButton();
 		roundedButton.Location = location;
@@ -1375,11 +1457,17 @@ internal sealed class MainForm : Form
 		roundedButton.GlowColor = close ? Color.FromArgb(255, 95, 88) : Palette.Green;
 		roundedButton.TextColor = Palette.White;
 		roundedButton.Font = new Font(Palette.FontFamily, close ? 14f : 12f, FontStyle.Regular);
+		roundedButton.AccessibleName = (fullscreen ? "Fullscreen" : (close ? "Close" : "Minimize"));
+		_toolTip.SetToolTip(roundedButton, roundedButton.AccessibleName);
 		roundedButton.Click += delegate
 		{
 			if (close)
 			{
 				Close();
+			}
+			else if (fullscreen)
+			{
+				ToggleFullscreen();
 			}
 			else
 			{
@@ -1941,7 +2029,7 @@ internal sealed class MainForm : Form
 	private Panel BuildDashboardPage()
 	{
 		Panel page = CreatePage("SZENDO MACRO", "Premium input engine · keyboard, mouse, and controller binds.", "LIVE INPUT");
-		AddDashboardModuleCard(page, MacroMode.Drag, "DRAG MACRO", "Hold an action bind", 0, 98, 302, 108);
+		AddDashboardModuleCard(page, MacroMode.Drag, "DRAG MACRO", "Hold a select edit bind", 0, 98, 302, 108);
 		AddDashboardModuleCard(page, MacroMode.Pickup, "PICK UP", "Repeat pickup while held", 0, 220, 302, 108);
 		AddDashboardModuleCard(page, MacroMode.AutoPlace, "AUTO PLACE", "Place on configured triggers", 0, 342, 302, 108);
 		AddDashboardModuleCard(page, MacroMode.SprintEdit, "SPRINT EDIT", "Sprint after an edit", 0, 464, 302, 108);
@@ -2041,7 +2129,7 @@ internal sealed class MainForm : Form
 
 	private Panel BuildToolsPage()
 	{
-		Panel page = CreatePage("Tweaks", "All reversible and informational optimizations from the two supplied BAT files.", "50+ OPTIONS");
+		Panel page = CreatePage("Tweaks", "Reversible input, ping and FPS optimizations plus the BAT reference entries.", "50+ OPTIONS");
 		page.AutoScroll = false;
 		_tweakPage = page;
 		_tweakCards.Clear();
@@ -2099,48 +2187,52 @@ internal sealed class MainForm : Form
 		{
 			// 42qvqvv.bat — input optimizer
 			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Disable mouse acceleration", "SAFE", "Raw 1:1 mouse movement by setting Windows acceleration thresholds to zero.", "INPUT_LATENCY", "APPLY"),
-			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Disable trails / ClickLock / SnapTo", "INFO", "Turns off pointer trails, ClickLock and Snap-to-default-button options. Review before changing if you use accessibility features.", "INFO:Mouse feedback options", "INFO"),
+			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Disable trails / ClickLock", "SAFE", "Turns off pointer trails, ClickLock and snap-to-button for cleaner mouse movement. Skip if you rely on those accessibility options.", "MOUSE_FEEDBACK", "APPLY"),
 			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Zero mouse hover delay", "SAFE", "Sets the Windows hover timeout to zero for faster hover feedback.", "INPUT_LATENCY", "APPLY"),
-			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Increase mouse data queue", "INFO", "Raises the mouclass queue for high-polling-rate mice; a restart may be required and driver support varies.", "INFO:Mouse data queue", "INFO"),
+			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Increase mouse data queue", "SAFE", "Raises the mouse class data queue to 200 for high-polling-rate mice. Requires administrator; restart Windows to apply.", "INPUT_QUEUE", "APPLY"),
 			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Keyboard repeat delay / rate", "SAFE", "Sets the keyboard repeat delay to zero and the repeat rate to the Windows maximum.", "INPUT_LATENCY", "APPLY"),
-			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Accessibility shortcut popups", "INFO", "Changes Sticky, Filter and Toggle Keys shortcut flags. Keep this enabled if you rely on those accessibility features.", "INFO:Accessibility shortcut popups", "INFO"),
-			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Increase keyboard data queue", "INFO", "Raises the kbdclass queue for heavy input bursts; a restart may be required and the driver decides the safe limit.", "INFO:Keyboard data queue", "INFO"),
-			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "USB selective suspend", "INFO", "Disables AC USB selective suspend. This can increase power use on laptops, so it is informational here.", "INFO:USB selective suspend", "INFO"),
+			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Accessibility shortcut popups", "SAFE", "Disables the Sticky, Filter and Toggle Keys hotkey shortcuts so they cannot interrupt a match. Skip if you use these features.", "ACCESSIBILITY_KEYS", "APPLY"),
+			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Increase keyboard data queue", "SAFE", "Raises the keyboard class data queue to 200 for rapid input bursts. Requires administrator; restart Windows to apply.", "INPUT_QUEUE", "APPLY"),
+			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "USB selective suspend", "SAFE", "Disables USB selective suspend in the active power plan so mouse, keyboard and controller polling stay awake. Requires administrator.", "USB_SUSPEND", "APPLY"),
 			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Per-device input power management", "INFO", "Inspects HID power-management entries for mouse and keyboard devices. No driver or firmware setting is changed here.", "INFO:Input device power", "INFO"),
 			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Touch keyboard service", "INFO", "The BAT can disable TabletInputService; this app only explains the trade-off and leaves Windows services unchanged.", "INFO:Touch keyboard service", "INFO"),
-			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Instant focus recovery", "INFO", "Sets ForegroundLockTimeout to zero so a focused window can recover immediately. This is informational only.", "INFO:Focus recovery", "INFO"),
-			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "X-Mouse off", "INFO", "Confirms that activate-window-by-hover is disabled; no change is made from this card.", "INFO:X-Mouse", "INFO"),
+			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Instant focus recovery", "SAFE", "Clears ForegroundLockTimeout and hover activation so the game window regains focus and clicks immediately.", "FOCUS_RECOVERY", "APPLY"),
+			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "X-Mouse off", "SAFE", "Turns off activate-window-by-hover and restores instant click-to-focus for the active window.", "FOCUS_RECOVERY", "APPLY"),
 			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Zero menu / window animation delay", "SAFE", "Sets MenuShowDelay to zero for faster Windows menus.", "INPUT_LATENCY", "APPLY"),
 			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Force NumLock at login", "INFO", "Would set NumLock on at login for the current and default profile; no change is made automatically.", "INFO:NumLock at login", "INFO"),
 			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Connected input diagnostics", "INFO", "Shows whether Windows reports a mouse or keyboard as USB, Bluetooth, HID or built-in input.", "DEVICE_INFO", "VIEW INFO"),
-			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "SystemResponsiveness / MMCSS", "INFO", "The BAT offers a SystemResponsiveness=0 change. It can affect audio and background scheduling, so this card is read-only.", "INFO:SystemResponsiveness", "INFO"),
-			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Power throttling", "INFO", "The BAT offers disabling Windows power throttling. It can raise heat and battery drain, so no automatic change is made.", "INFO:Power throttling", "INFO"),
+			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "SystemResponsiveness / MMCSS", "SAFE", "Sets the Games MMCSS task to high priority with SystemResponsiveness=0 and NetworkThrottlingIndex off. Requires administrator.", "MMCSS_GAMES", "APPLY"),
+			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Power throttling", "SAFE", "Turns off Windows EcoQoS power throttling so background work cannot cap the game or input threads. Requires administrator.", "POWER_THROTTLING", "APPLY"),
 			("INPUT / 42Q", "Mouse, keyboard and focus controls from the input optimizer.", "Game Bar / Game DVR overlay", "INFO", "Explains the overlay hook setting; recording features can be affected, so the app does not disable it silently.", "INFO:Game Bar overlay", "INFO"),
 
 			// mmsrr6v.bat — safe gaming / system suite
-			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "GPU scheduling priority / MMCSS", "INFO", "Explains the GPU priority and multimedia scheduling registry proposal. It is not applied automatically because results vary by driver.", "INFO:GPU scheduling priority", "INFO"),
-			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "CPU core parking advice", "INFO", "Read-only advice about core parking; Windows and firmware decide the safe behavior.", "INFO:CPU core parking", "INFO"),
+			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "GPU scheduling priority / MMCSS", "SAFE", "Sets GPU Priority=8, Priority=6, Scheduling Category=High and SFIO Priority=High with SystemResponsiveness=0. Requires administrator.", "MMCSS_GAMES", "APPLY"),
+			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "CPU core parking", "SAFE", "Stops Windows parking CPU cores in the active power plan by setting CPMINCORES to 100. Requires administrator.", "CORE_PARKING", "APPLY"),
 			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Timer / Dynamic Tick advice", "INFO", "Read-only timer advice. BCD or timer changes are intentionally not run by the app.", "INFO:Timer advice", "INFO"),
-			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Foreground scheduling preference", "INFO", "Explains the reversible scheduling proposal without changing Windows priority policy.", "INFO:Foreground scheduling", "INFO"),
+			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Foreground scheduling preference", "SAFE", "Sets Win32PrioritySeparation to 38 for short, foreground-biased CPU quanta. Requires administrator.", "CPU_SCHEDULING", "APPLY"),
 			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "MSI mode for GPU / network", "INFO", "Driver-specific interrupt-mode advice. No device registry is edited by this card.", "INFO:MSI mode", "INFO"),
 			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Windows Game Mode", "SAFE", "Enables the per-user Windows Game Mode preference and keeps security, updates and drivers enabled.", "GAME_MODE", "APPLY"),
+			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Disable Game DVR / background recording", "SAFE", "Turns off Game DVR capture, background recording and Game Bar startup through user settings and policy. Requires administrator.", "GAME_DVR", "APPLY"),
+			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Disable background apps & suggestions", "SAFE", "Stops background apps, silent app suggestions and consumer tips from competing with the game. Requires administrator.", "BACKGROUND_APPS", "APPLY"),
 			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "GPU driver tweaks", "INFO", "Explains NVIDIA/AMD/Intel driver checks. Driver control-panel settings are left to the user.", "INFO:GPU driver tweaks", "INFO"),
-			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "HAGS test", "INFO", "Hardware-accelerated GPU scheduling can help or hurt depending on the driver; this card is a test recommendation only.", "INFO:HAGS", "INFO"),
-			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Fullscreen optimization advice", "INFO", "Explains the per-game fullscreen setting. No global compatibility flag is changed.", "INFO:Fullscreen optimizations", "INFO"),
+			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "HAGS (test)", "SAFE", "Disables Hardware-accelerated GPU scheduling (HwSchMode=1). Results vary by GPU; restart Windows and compare FPS before keeping it. Requires administrator.", "HAGS_OFF", "APPLY"),
+			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Fullscreen optimizations", "SAFE", "Forces fullscreen optimizations off through the per-user GameConfigStore flags. Some games gain latency, others lose; revert from the backup if needed.", "FULLSCREEN_OPT", "APPLY"),
 			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Clear shader cache", "INFO", "Clearing a shader cache can cause first-run stutter while it rebuilds; the app leaves it untouched.", "INFO:Shader cache", "INFO"),
 			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "SSD / SysMain tuning", "INFO", "Read-only advice for SSD-aware Prefetch/SysMain behavior. Windows default is preserved.", "INFO:SysMain tuning", "INFO"),
 			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "NTFS / TRIM / drive schedule", "INFO", "Displays what the BAT checks: NTFS status, TRIM and drive optimization schedule. No disk policy is changed.", "INFO:Storage checks", "INFO"),
-			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Visual effects / transparency", "INFO", "Explains the visual-effects switch. It is not applied because it changes the Windows desktop appearance globally.", "INFO:Visual effects", "INFO"),
+			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Visual effects / transparency", "SAFE", "Turns off Windows animations, transparency and visual effects for a lighter desktop compositor. Sign out to finish applying Start menu changes.", "VISUAL_FX", "APPLY"),
 			("FPS / GRAPHICS", "Performance, graphics and game-profile entries from the second BAT file.", "Fortnite config presets", "INFO", "The BAT can edit GameUserSettings.ini, Engine.ini and read-only flags. The app never changes game files silently.", "INFO:Fortnite config presets", "INFO"),
 
-			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "TCP / Nagle advice", "INFO", "Read-only explanation of TCP/Nagle settings; no global network latency claim is made.", "INFO:TCP and Nagle", "INFO"),
+			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "TCP / Nagle latency tweak", "SAFE", "Sets TcpAckFrequency=1, TCPNoDelay=1 and TcpDelAckTicks=0 on every TCP/IP interface to cut Nagle and delayed-ACK latency. Requires administrator.", "TCP_NODELAY", "APPLY"),
+			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "TCP global latency profile", "SAFE", "Disables TCP heuristics and ECN, keeps normal receive-window autotuning and turns off TCP timestamps. Requires administrator.", "TCP_GLOBAL", "APPLY"),
 			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "DNS / cache advice", "INFO", "Explains DNS and cache checks while preserving the current DNS configuration.", "INFO:DNS advice", "INFO"),
-			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "Network adapter optimization", "INFO", "Driver-specific adapter settings are informational; no advanced NIC property is changed.", "INFO:Network adapter", "INFO"),
+			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "Network adapter optimization", "SAFE", "Turns off Energy Efficient Ethernet, Green Ethernet, interrupt moderation and adapter power saving on active physical adapters. Driver support varies.", "NIC_PROFILE", "APPLY"),
 			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "QoS traffic priority", "INFO", "The BAT deliberately adds no QoS policy. This card documents that choice.", "INFO:QoS", "INFO"),
-			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "Ultimate performance plan", "INFO", "Power-plan advice only; aggressive plans can increase heat and power use.", "INFO:Ultimate performance", "INFO"),
+			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "Ultimate performance plan", "SAFE", "Activates the hidden Ultimate Performance power plan for the current session; the previous plan is saved in the backup folder. Requires administrator.", "ULTIMATE_PERF", "APPLY"),
 			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "USB / PCIe power advice", "INFO", "Documents USB selective-suspend and PCIe link-power advice; no laptop power setting is changed.", "INFO:USB and PCIe power", "INFO"),
+			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "PCIe ASPM off (max link performance)", "SAFE", "Forces PCI Express link power management to maximum performance in the active power plan to reduce device wake latency. Requires administrator.", "PCIE_ASPM", "APPLY"),
 			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "Network stack repair", "INFO", "Winsock/TCP reset needs a restart and can interrupt connectivity, so the card is read-only.", "INFO:Network stack repair", "INFO"),
-			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "Quick DNS / ARP flush", "INFO", "Explains the light cache flush from the BAT. It is not run from the UI to avoid disrupting an active game.", "INFO:DNS and ARP flush", "INFO"),
+			("NETWORK / POWER", "Network and power entries are shown with their safety notes before any action.", "Quick DNS / ARP flush", "SAFE", "Flushes the Windows DNS resolver cache and ARP table so stale lookups do not delay a reconnect. No network settings are changed.", "DNS_FLUSH", "APPLY"),
 
 			("PRIVACY / WINDOWS", "Windows services, privacy, cleanup and security-sensitive entries from the BAT file.", "Disable non-essential services", "INFO", "The BAT proposes service changes. Services are left untouched because disabling the wrong one can break Windows.", "INFO:Windows services", "INFO"),
 			("PRIVACY / WINDOWS", "Windows services, privacy, cleanup and security-sensitive entries from the BAT file.", "Startup / background apps", "INFO", "Explains startup cleanup. The app does not remove startup entries or close user programs.", "INFO:Startup apps", "INFO"),
@@ -2164,6 +2256,11 @@ internal sealed class MainForm : Form
 			("DIAGNOSTICS / RECOVERY", "Backups, diagnostics, restore and benchmark entries from both BAT files.", "Memory Compression tuning", "INFO", "The BAT adapts Memory Compression to RAM size. It is left at the Windows default to avoid paging or CPU regressions.", "INFO:Memory Compression", "INFO"),
 			("DIAGNOSTICS / RECOVERY", "Backups, diagnostics and recovery entries from both BAT files.", "Safe FPS / input-lag checklist", "INFO", "Read-only checklist: stable FPS cap, test one setting at a time, keep security and thermal limits enabled.", "INFO:Safe FPS checklist", "INFO")
 		};
+		Label? tweakCountBadge = page.Controls.OfType<Label>().FirstOrDefault(label => label.Location == new Point(690, 22));
+		if (tweakCountBadge != null)
+		{
+			tweakCountBadge.Text = $"{definitions.Length} TWEAKS";
+		}
 		string? currentCategory = null;
 		int y = 0;
 		int row = 0;
@@ -2209,11 +2306,16 @@ internal sealed class MainForm : Form
 	{
 		RoundedPanel card = MakeCard(x, y, width, height, Palette.Card);
 		card.Tag = category;
-		card.Controls.Add(new Label { Location = new Point(20, 16), Size = new Size(width - 128, 28), Text = title, ForeColor = Palette.White, Font = new Font(Palette.FontFamily, 9.5f, FontStyle.Bold), BackColor = Color.Transparent, AutoEllipsis = true });
+		// Labels use the solid card colour instead of a transparent background.
+		// A transparent label forces WinForms to repaint the whole card gradient
+		// behind its text, which made wheel scrolling on this page crawl. The
+		// card gradient only differs from Palette.Card by a few shades, so the
+		// opaque label backgrounds are visually identical and far cheaper.
+		card.Controls.Add(new Label { Location = new Point(20, 16), Size = new Size(width - 128, 28), Text = title, ForeColor = Palette.White, Font = new Font(Palette.FontFamily, 9.5f, FontStyle.Bold), BackColor = Palette.Card, AutoEllipsis = true });
 		Label badgeLabel = new Label { AutoSize = true, Location = new Point(width - 104, 18), Text = badge, ForeColor = Palette.White, BackColor = Palette.CardAlt, Font = new Font(Palette.FontFamily, 6.5f, FontStyle.Bold), Padding = new Padding(5, 3, 5, 3) };
 		card.Controls.Add(badgeLabel);
-		card.Controls.Add(new Label { Location = new Point(20, 52), Size = new Size(width - 40, 70), Text = description, ForeColor = Palette.Muted, Font = new Font(Palette.FontFamily, 7.7f), BackColor = Color.Transparent });
-		Label status = new Label { AutoSize = true, Location = new Point(20, height - 31), Text = _appliedTweakIds.Contains(tweakId) ? "Applied" : "Ready", ForeColor = Palette.Muted, Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold), BackColor = Color.Transparent };
+		card.Controls.Add(new Label { Location = new Point(20, 52), Size = new Size(width - 40, 70), Text = description, ForeColor = Palette.Muted, Font = new Font(Palette.FontFamily, 7.7f), BackColor = Palette.Card });
+		Label status = new Label { AutoSize = true, Location = new Point(20, height - 31), Text = _appliedTweakIds.Contains(tweakId) ? "Applied" : "Ready", ForeColor = Palette.Muted, Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold), BackColor = Palette.Card };
 		card.Controls.Add(status);
 		RoundedButton action = new RoundedButton { Location = new Point(width - 122, height - 42), Size = new Size(102, 30), Text = "APPLY", FillColor = Palette.Green, HoverColor = Palette.GreenHover, TextColor = Color.FromArgb(5, 20, 8), Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold), CornerRadius = 7 };
 		action.Click += async delegate { await ApplyTweakCardAsync(tweakId, action, status); };
@@ -2445,6 +2547,10 @@ internal sealed class MainForm : Form
 					RunHiddenCommand("reg.exe", "add \"HKCU\\Software\\Microsoft\\GameBar\" /v AutoGameModeEnabled /t REG_DWORD /d 1 /f");
 					RunHiddenCommand("reg.exe", "add \"HKCU\\System\\GameConfigStore\" /v GameDVR_Enabled /t REG_DWORD /d 0 /f");
 				}
+				else
+				{
+					TweakActions.Apply(tweakId, backupDirectory);
+				}
 			});
 			_appliedTweakIds.Add(tweakId);
 			status.Text = "Applied in background";
@@ -2453,7 +2559,7 @@ internal sealed class MainForm : Form
 		catch (Exception exception)
 		{
 			Program.RecordRecoverableException(exception, "Applying tweak " + tweakId);
-			status.Text = "Failed — see crash reports";
+			status.Text = exception is Win32Exception ? "Admin required" : exception is TimeoutException ? "Timed out" : "Failed — see crash reports";
 			action.Text = "RETRY";
 		}
 		finally { action.Enabled = true; }
@@ -2861,7 +2967,7 @@ internal sealed class MainForm : Form
 
 	private Panel BuildDragPage()
 	{
-		Panel panel = CreatePage("Drag Macro", "Hold a keyboard or controller trigger to hold your action bind.");
+		Panel panel = CreatePage("Drag Macro", "Hold a keyboard or controller trigger to hold your Select Edit bind.");
 		AddStatusCard(panel, MacroMode.Drag, "Starts when you press the trigger key.");
 		int num = 462;
 		_dragTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "TRIGGER", "Hold a keyboard key, mouse button, or gamepad button to start the action.", _dragTrigger.DisplayName, delegate
@@ -2878,9 +2984,9 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		});
-		_dragActionButton = AddKeyCard(panel, num + 16, 190, num, 166, "ACTION BIND", "This input stays held until you release the trigger.", _dragAction.DisplayName, delegate
+		_dragActionButton = AddKeyCard(panel, num + 16, 190, num, 166, "SELECT EDIT BIND", "The in-game Select / Edit input the macro holds for you (for example your left mouse button). It is released when you let go of TRIGGER.", _dragAction.DisplayName, delegate
 		{
-			CaptureOutput("Action bind", delegate(OutputBind bind)
+			CaptureOutput("Select edit bind", delegate(OutputBind bind)
 			{
 				_dragAction = bind;
 				SetButtonText(_dragActionButton, bind.DisplayName);
@@ -2892,16 +2998,16 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		}, MacroMode.Drag);
-		AddInfoCard(panel, 0, 376, 940, 112, "HOW IT WORKS", "After the delay, it holds the Action key. When you release the Trigger, the Action key is released too.");
+		AddInfoCard(panel, 0, 376, 940, 112, "HOW IT WORKS", "1. Set TRIGGER to the key you hold. 2. Set SELECT EDIT BIND to the in-game input to hold. 3. Start the macro and hold TRIGGER: after the delay it holds SELECT EDIT BIND. Release TRIGGER to let go. Default delay: 1 ms. Click ⓘ for the full guide.");
 		return panel;
 	}
 
 	private Panel BuildPickupPage()
 	{
 		Panel panel = CreatePage("Pickup Macro", "Hold the trigger to repeatedly press your pickup or interact bind.");
-		AddStatusCard(panel, MacroMode.Pickup, "Repeats the pickup bind at the Pickup Delay while the trigger is held.");
+		AddStatusCard(panel, MacroMode.Pickup, "Hold TRIGGER to repeat PICKUP BIND every DELAY ms. Release to stop.");
 		int num = 462;
-		_pickupTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "TRIGGER", "Hold a keyboard key, mouse button, or gamepad button to repeat the pickup bind.", "SET BIND", delegate
+		_pickupTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "TRIGGER", "Hold this key or button to start repeating pickup. Use a key that is not your pickup bind.", _pickupTrigger?.DisplayName ?? "SET BIND", delegate
 		{
 			CaptureTrigger("Pickup trigger", delegate(TriggerBind bind)
 			{
@@ -2915,7 +3021,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		});
-		_pickupActionButton = AddKeyCard(panel, num + 16, 190, num, 166, "PICKUP BIND", "This key or button is pressed repeatedly until the trigger is released.", "SET BIND", delegate
+		_pickupActionButton = AddKeyCard(panel, num + 16, 190, num, 166, "PICKUP BIND", "The in-game key or button that picks up / interacts (use your Fortnite Pickup / Interact bind).", _pickupAction?.DisplayName ?? "SET BIND", delegate
 		{
 			CaptureOutput("Pickup bind", delegate(OutputBind bind)
 			{
@@ -2929,7 +3035,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		}, MacroMode.Pickup);
-		AddInfoCard(panel, 0, 376, 940, 112, "HOW IT WORKS", "Set your trigger and pickup bind. The delay control beside the Pickup bind sets the repeat interval; 0 ms is the fastest setting. Increase it if the game misses inputs. Release the trigger to stop.");
+		AddInfoCard(panel, 0, 376, 940, 112, "HOW IT WORKS", "1. Set TRIGGER to the key you hold. 2. Set PICKUP BIND to your in-game pickup / interact key. 3. Start the macro, then hold TRIGGER to repeat PICKUP BIND every DELAY ms; let go to stop. Default delay: 1 ms (0 ms is fastest). Click ⓘ for the full guide.");
 		return panel;
 	}
 
@@ -2938,7 +3044,7 @@ internal sealed class MainForm : Form
 		Panel panel = CreatePage("Pickaxe Edit", "Send your pickaxe bind after you release the edit key.");
 		AddStatusCard(panel, MacroMode.PickaxeEdit, "Sends the pickaxe bind after the edit key is released.");
 		int num = 462;
-		_pickaxeEditTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "EDIT TRIGGER", "The keyboard, mouse, or gamepad input the macro watches for an edit.", _pickaxeEditTrigger.DisplayName, delegate
+		_pickaxeEditTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "EDIT BIND (IN-GAME)", "The exact key or button you press in Fortnite to edit a build. Use the same key as your in-game Edit bind.", _pickaxeEditTrigger.DisplayName, delegate
 		{
 			CaptureTrigger("Edit trigger", delegate(TriggerBind bind)
 			{
@@ -2952,7 +3058,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		});
-		_pickaxeButton = AddKeyCard(panel, num + 16, 190, num, 166, "PICKAXE BIND", "Your in-game input for pulling out the pickaxe.", _pickaxeAction.DisplayName, delegate
+		_pickaxeButton = AddKeyCard(panel, num + 16, 190, num, 166, "PICKAXE BIND", "The in-game key or button that pulls out your pickaxe / harvesting tool.", _pickaxeAction.DisplayName, delegate
 		{
 			CaptureOutput("Pickaxe bind", delegate(OutputBind bind)
 			{
@@ -2966,7 +3072,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		}, MacroMode.PickaxeEdit);
-		AddInfoCard(panel, 0, 376, 940, 112, "PICKAXE AFTER EDIT", "When you let go of the Edit key, the macro briefly presses the Pickaxe bind.");
+		AddInfoCard(panel, 0, 376, 940, 112, "HOW IT WORKS", "1. Set EDIT BIND to your in-game Edit key. 2. Set PICKAXE BIND to your pickaxe key. 3. Start the macro, then release your Edit key in-game: the macro taps PICKAXE BIND once. Default delay: 1 ms. Click ⓘ for the full guide.");
 		return panel;
 	}
 
@@ -2975,7 +3081,7 @@ internal sealed class MainForm : Form
 		Panel panel = CreatePage("Shotgun Edit", "Send your shotgun bind after you release the edit key.");
 		AddStatusCard(panel, MacroMode.ShotgunEdit, "Sends the shotgun bind after the edit key is released.");
 		int num = 462;
-		_shotgunEditTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "EDIT TRIGGER", "The keyboard, mouse, or gamepad input the macro watches for an edit.", _shotgunEditTrigger.DisplayName, delegate
+		_shotgunEditTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "EDIT BIND (IN-GAME)", "The exact key or button you press in Fortnite to edit a build. Use the same key as your in-game Edit bind.", _shotgunEditTrigger.DisplayName, delegate
 		{
 			CaptureTrigger("Edit trigger", delegate(TriggerBind bind)
 			{
@@ -2989,7 +3095,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		});
-		_shotgunButton = AddKeyCard(panel, num + 16, 190, num, 166, "SHOTGUN BIND", "Your in-game input for pulling out the shotgun.", _shotgunAction.DisplayName, delegate
+		_shotgunButton = AddKeyCard(panel, num + 16, 190, num, 166, "SHOTGUN BIND", "The in-game key or button that equips your shotgun (your weapon slot key).", _shotgunAction.DisplayName, delegate
 		{
 			CaptureOutput("Shotgun bind", delegate(OutputBind bind)
 			{
@@ -3003,7 +3109,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		}, MacroMode.ShotgunEdit);
-		AddInfoCard(panel, 0, 376, 940, 112, "SHOTGUN AFTER EDIT", "When you let go of the Edit key, the macro briefly presses the Shotgun bind.");
+		AddInfoCard(panel, 0, 376, 940, 112, "HOW IT WORKS", "1. Set EDIT BIND to your in-game Edit key. 2. Set SHOTGUN BIND to your shotgun / weapon slot key. 3. Start the macro, then release your Edit key in-game: the macro taps SHOTGUN BIND once. Default delay: 1 ms. Click ⓘ for the full guide.");
 		return panel;
 	}
 
@@ -3012,7 +3118,7 @@ internal sealed class MainForm : Form
 		Panel panel = CreatePage("Sprint Edit", "Send your sprint bind after you release the edit key.");
 		AddStatusCard(panel, MacroMode.SprintEdit, "Sends the sprint bind after the edit key is released.");
 		int num = 462;
-		_sprintEditTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "EDIT TRIGGER", "The keyboard, mouse, or gamepad input the macro watches for an edit.", _sprintEditTrigger.DisplayName, delegate
+		_sprintEditTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "EDIT BIND (IN-GAME)", "The exact key or button you press in Fortnite to edit a build. Use the same key as your in-game Edit bind.", _sprintEditTrigger.DisplayName, delegate
 		{
 			CaptureTrigger("Edit trigger", delegate(TriggerBind bind)
 			{
@@ -3026,7 +3132,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		});
-		_sprintButton = AddKeyCard(panel, num + 16, 190, num, 166, "SPRINT BIND", "Your in-game input for sprinting.", _sprintAction.DisplayName, delegate
+		_sprintButton = AddKeyCard(panel, num + 16, 190, num, 166, "SPRINT BIND", "The in-game key or button you use for sprinting (for example Left Shift).", _sprintAction.DisplayName, delegate
 		{
 			CaptureOutput("Sprint bind", delegate(OutputBind bind)
 			{
@@ -3040,14 +3146,14 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		}, MacroMode.SprintEdit);
-		AddInfoCard(panel, 0, 376, 940, 112, "SPRINT AFTER EDIT", "When you let go of the Edit key, the macro briefly presses the Sprint bind.");
+		AddInfoCard(panel, 0, 376, 940, 112, "HOW IT WORKS", "1. Set EDIT BIND to your in-game Edit key. 2. Set SPRINT BIND to your sprint key. 3. Start the macro, then release your Edit key in-game: the macro taps SPRINT BIND once. Default delay: 1 ms. Click ⓘ for the full guide.");
 		return panel;
 	}
 
 	private Panel BuildAutoPlacePage()
 	{
 		Panel panel = CreatePage("Auto Place", "Set keyboard or controller building triggers and the Place bind.");
-		AddStatusCard(panel, MacroMode.AutoPlace, "Press a configured keyboard or controller trigger to send Place once.");
+		AddStatusCard(panel, MacroMode.AutoPlace, "Hold a building key you set below to keep placing. Release to stop.");
 		int num = 462;
 		for (int i = 0; i < _buildingNames.Length; i++)
 		{
@@ -3056,7 +3162,7 @@ internal sealed class MainForm : Form
 			int x = ((num2 != 0) ? (num + 16) : 0);
 			int y = 190 + num3 * 124;
 			int index = i;
-			_buildingButtons[i] = AddKeyCard(panel, x, y, num, 110, _buildingNames[i], "Set a keyboard or gamepad button for this piece.", "SET BIND", delegate
+			_buildingButtons[i] = AddKeyCard(panel, x, y, num, 110, _buildingNames[i], "Press the same key or mouse button you use in Fortnite to start this piece. Hold it in-game to keep placing.", _buildingKeys[i]?.DisplayName ?? "SET BIND", delegate
 			{
 				CaptureTrigger(_buildingNames[index] + " trigger", delegate(TriggerBind bind)
 				{
@@ -3067,15 +3173,15 @@ internal sealed class MainForm : Form
 				});
 			});
 		}
-		_placeBindButton = AddKeyCard(panel, 0, 450, 940, 90, "PLACE BIND", "Mouse button or keyboard key sent after a building key.", _placeBind.DisplayName, CapturePlaceBind, MacroMode.AutoPlace);
+		_placeBindButton = AddKeyCard(panel, 0, 450, 940, 90, "PLACE BIND", "The in-game Place input the macro presses for you. Usually MOUSE 1 (left click); click to change it.", _placeBind.DisplayName, CapturePlaceBind, MacroMode.AutoPlace);
 		return panel;
 	}
 
 	private Panel BuildDoubleEditPage()
 	{
-		Panel panel = CreatePage("Double Edit", "Hold your trigger to tap two binds in sequence.");
-		AddStatusCard(panel, MacroMode.DoubleEdit, "Repeatedly presses Key 1, then Key 2, until you release the trigger.");
-		_doubleEditTriggerButton = AddKeyCard(panel, 0, 190, 940, 110, "TRIGGER", "Hold this key or button to start the two-key sequence. Release it to stop.", _doubleEditTrigger.DisplayName, delegate
+		Panel panel = CreatePage("Double Edit", "Hold the trigger to tap your Edit bind, then your Select bind, over and over.");
+		AddStatusCard(panel, MacroMode.DoubleEdit, "Hold TRIGGER to tap EDIT BIND, then SELECT BIND. Release to stop.");
+		_doubleEditTriggerButton = AddKeyCard(panel, 0, 190, 940, 110, "TRIGGER", "Hold this key to run the sequence. Use a key that is NOT your in-game Edit or Select key (for example a side mouse button).", _doubleEditTrigger.DisplayName, delegate
 		{
 			CaptureTrigger("Double Edit trigger", delegate(TriggerBind bind)
 			{
@@ -3090,9 +3196,9 @@ internal sealed class MainForm : Form
 			});
 		}, MacroMode.DoubleEdit);
 		int num = 462;
-		_doubleEditKey1Button = AddKeyCard(panel, 0, 326, num, 166, "KEY 1", "The first input tapped on each pass through the sequence.", _doubleEditKey1.DisplayName, delegate
+		_doubleEditKey1Button = AddKeyCard(panel, 0, 326, num, 166, "EDIT BIND", "The in-game Edit key pressed first in each cycle. Use the same Edit key as in Fortnite (for example G).", _doubleEditKey1.DisplayName, delegate
 		{
-			CaptureOutput("Double Edit Key 1", delegate(OutputBind bind)
+			CaptureOutput("Double Edit edit bind", delegate(OutputBind bind)
 			{
 				_doubleEditKey1 = bind;
 				SetButtonText(_doubleEditKey1Button, bind.DisplayName);
@@ -3104,9 +3210,9 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		});
-		_doubleEditKey2Button = AddKeyCard(panel, num + 16, 326, num, 166, "KEY 2", "The second input tapped after Key 1.", _doubleEditKey2.DisplayName, delegate
+		_doubleEditKey2Button = AddKeyCard(panel, num + 16, 326, num, 166, "SELECT BIND", "The in-game Select / Confirm input pressed right after EDIT BIND (for example MOUSE 1 / left click).", _doubleEditKey2.DisplayName, delegate
 		{
-			CaptureOutput("Double Edit Key 2", delegate(OutputBind bind)
+			CaptureOutput("Double Edit select bind", delegate(OutputBind bind)
 			{
 				_doubleEditKey2 = bind;
 				SetButtonText(_doubleEditKey2Button, bind.DisplayName);
@@ -3118,7 +3224,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		});
-		AddInfoCard(panel, 0, 512, 940, 112, "HOW IT WORKS", "Hold the trigger to tap Key 1, then Key 2, and repeat. Release it to stop. Delay defaults to 0 ms; increase it if your game needs more time between inputs.");
+		AddInfoCard(panel, 0, 512, 940, 112, "HOW IT WORKS", "1. Set TRIGGER to the key you hold. 2. Set EDIT BIND to your in-game Edit key. 3. Set SELECT BIND to your select / confirm input. 4. Start the macro and hold TRIGGER: it taps EDIT BIND, then SELECT BIND, and repeats. Default delay: 1 ms. Click ⓘ for the full guide.");
 		return panel;
 	}
 
@@ -3127,7 +3233,7 @@ internal sealed class MainForm : Form
 		Panel panel = CreatePage("Reset Building", "One trigger runs your Edit bind, then your Reset bind.", "OG FN · BUILD RESET");
 		AddStatusCard(panel, MacroMode.ResetBuilding, "Trigger → Edit tap → Reset tap.");
 		int num = 302;
-		_resetBuildingTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "TRIGGER", "Press this separate bind to run the sequence.", _resetBuildingTrigger.DisplayName, delegate
+		_resetBuildingTriggerButton = AddKeyCard(panel, 0, 190, num, 166, "TRIGGER", "A key that Fortnite does not use (for example F6). Pressing it runs the whole sequence once.", _resetBuildingTrigger.DisplayName, delegate
 		{
 			CaptureTrigger("Reset Building trigger", delegate(TriggerBind bind)
 			{
@@ -3141,7 +3247,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		});
-		_resetBuildingEditButton = AddKeyCard(panel, num + 16, 190, num, 166, "EDIT BIND", "The in-game edit input. Default: Q.", _resetBuildingEditBind.DisplayName, delegate
+		_resetBuildingEditButton = AddKeyCard(panel, num + 16, 190, num, 166, "EDIT BIND", "Your in-game Edit key (the key that opens the edit grid). Default: Q.", _resetBuildingEditBind.DisplayName, delegate
 		{
 			CaptureOutput("Reset Building edit bind", delegate(OutputBind bind)
 			{
@@ -3155,7 +3261,7 @@ internal sealed class MainForm : Form
 				SaveSettings();
 			});
 		});
-		_resetBuildingBindButton = AddKeyCard(panel, (num + 16) * 2, 190, num, 166, "RESET BIND", "The in-game reset input. Default: Scroll Down.", _resetBuildingBind.DisplayName, delegate
+		_resetBuildingBindButton = AddKeyCard(panel, (num + 16) * 2, 190, num, 166, "RESET BIND", "Your in-game Reset Building Piece key. Default: Wheel Down.", _resetBuildingBind.DisplayName, delegate
 		{
 			CaptureOutput("Reset Building reset bind", delegate(OutputBind bind)
 			{
@@ -3184,14 +3290,14 @@ internal sealed class MainForm : Form
 		{
 			AutoSize = true,
 			Location = new Point(22, 39),
-			Text = "Pause between the Edit tap and the Reset tap.",
+			Text = "Pause between the Edit tap and the Reset tap. Default: 1 ms.",
 			ForeColor = Palette.Muted,
 			Font = new Font(Palette.FontFamily, 8f),
 			BackColor = Color.Transparent
 		});
 		AddDelayControl(roundedPanel, MacroMode.ResetBuilding, new Point(798, 12), new Point(794, 32), 104);
 		panel.Controls.Add(roundedPanel);
-		AddInfoCard(panel, 0, 468, 940, 106, "HOW IT WORKS", "Set three binds: a separate trigger, your Edit key (Q), and Reset (Scroll Down). Press the trigger once: the macro taps Edit, waits for the selected delay, then taps Reset. It does not send Confirm.");
+		AddInfoCard(panel, 0, 468, 940, 106, "HOW IT WORKS", "1. Set TRIGGER to a key Fortnite does not use. 2. Set EDIT BIND to your in-game Edit key (default Q). 3. Set RESET BIND to your Reset key (default Wheel Down). 4. Start the macro and press TRIGGER once: it taps Edit, waits, then taps Reset (no Confirm). Default delay: 1 ms. Click ⓘ for the full guide.");
 		return panel;
 	}
 
@@ -4086,13 +4192,25 @@ internal sealed class MainForm : Form
 
 	private void ShowQuickStart(MacroMode? requestedMode = null)
 	{
-		MacroMode mode = requestedMode ?? _navButtons.Where(pair => pair.Value.Selected && pair.Key is not MacroMode.AboutUs and not MacroMode.Settings)
-			.Select(pair => pair.Key)
-			.DefaultIfEmpty(MacroMode.Drag)
-			.First();
+		bool isMacroGuide = requestedMode.HasValue;
+		string macroGuideName = (requestedMode.HasValue ? TranslateModeTitle(requestedMode.Value) : string.Empty);
+		string dialogTitleText = _language == "Deutsch"
+			? (isMacroGuide ? "Szendo Macro - " + macroGuideName + " einrichten" : "Szendo Macro - Anleitung")
+			: _language == "Polski"
+				? (isMacroGuide ? "Szendo Macro - " + macroGuideName + " konfiguracja" : "Szendo Macro - Instrukcja")
+				: (isMacroGuide ? "Szendo Macro - " + macroGuideName + " setup" : "Szendo Macro - Quick Guide");
+		string headerText = _language == "Deutsch" ? "SZENDO MACRO  /  ANLEITUNG" : _language == "Polski" ? "SZENDO MACRO  /  INSTRUKCJA" : "SZENDO MACRO  /  QUICK GUIDE";
+		string eyebrowText = _language == "Deutsch" ? "BIND-EINRICHTUNG  /  ALLE MAKROS" : _language == "Polski" ? "KONFIGURACJA BINDÓW  /  WSZYSTKIE MAKRA" : "BIND SETUP  /  ALL MACROS";
+		string headingText = _language == "Deutsch" ? "Alle Makros einrichten" : _language == "Polski" ? "Skonfiguruj każde makro" : "Set up every macro";
+		if (isMacroGuide)
+		{
+			headerText = "SZENDO MACRO  /  " + macroGuideName.ToUpperInvariant() + (_language == "Deutsch" ? " EINRICHTEN" : _language == "Polski" ? " KONFIGURACJA" : " SETUP");
+			eyebrowText = (_language == "Deutsch" ? "BIND-EINRICHTUNG  /  " : _language == "Polski" ? "KONFIGURACJA BINDÓW  /  " : "BIND SETUP  /  ") + macroGuideName.ToUpperInvariant();
+			headingText = _language == "Deutsch" ? macroGuideName + " einrichten" : _language == "Polski" ? "Skonfiguruj: " + macroGuideName : macroGuideName + " setup";
+		}
 		using Form dialog = new Form
 		{
-			Text = _language == "Deutsch" ? "Szendo Macro - Anleitung" : _language == "Polski" ? "Szendo Macro - Instrukcja" : "Szendo Macro - Quick Guide",
+			Text = dialogTitleText,
 			StartPosition = FormStartPosition.CenterParent,
 			FormBorderStyle = FormBorderStyle.None,
 			MaximizeBox = false,
@@ -4117,7 +4235,7 @@ internal sealed class MainForm : Form
 		{
 			AutoSize = true,
 			Location = new Point(16, 13),
-			Text = _language == "Deutsch" ? "SZENDO MACRO  /  ANLEITUNG" : _language == "Polski" ? "SZENDO MACRO  /  INSTRUKCJA" : "SZENDO MACRO  /  QUICK GUIDE",
+			Text = headerText,
 			ForeColor = Palette.White,
 			Font = new Font(Palette.FontFamily, 8.5f, FontStyle.Bold),
 			BackColor = Color.Transparent
@@ -4154,7 +4272,7 @@ internal sealed class MainForm : Form
 		{
 			AutoSize = true,
 			Location = new Point(22, 18),
-			Text = _language == "Deutsch" ? "BIND-EINRICHTUNG  /  ALLE MAKROS" : _language == "Polski" ? "KONFIGURACJA BINDÓW  /  WSZYSTKIE MAKRA" : "BIND SETUP  /  ALL MACROS",
+			Text = eyebrowText,
 			ForeColor = Palette.Teal,
 			Font = new Font(Palette.FontFamily, 7.5f, FontStyle.Bold),
 			BackColor = Color.Transparent
@@ -4164,7 +4282,7 @@ internal sealed class MainForm : Form
 		{
 			AutoSize = true,
 			Location = new Point(20, 39),
-			Text = _language == "Deutsch" ? "Alle Makros einrichten" : _language == "Polski" ? "Skonfiguruj każde makro" : "Set up every macro",
+			Text = headingText,
 			ForeColor = Palette.White,
 			Font = new Font(Palette.FontFamily, 19f, FontStyle.Bold),
 			BackColor = Color.Transparent
@@ -4184,7 +4302,7 @@ internal sealed class MainForm : Form
 			WordWrap = true,
 			DetectUrls = false,
 			HideSelection = false,
-			Text = GetQuickGuideText(mode).Replace("\r\n", "\n").Replace("\n", "\r\n")
+			Text = GetQuickGuideText(requestedMode).Replace("\r\n", "\n").Replace("\n", "\r\n")
 		};
 		card.Controls.Add(guideText);
 		RoundedButton closeButton = new RoundedButton
@@ -4207,27 +4325,326 @@ internal sealed class MainForm : Form
 		dialog.ShowDialog(this);
 	}
 
-	private string GetQuickGuideText(MacroMode mode)
+	private string GetQuickGuideText(MacroMode? mode)
 	{
 		if (_language == "Deutsch")
 		{
-			return "TASTATUR-ÜBERSICHT\nDie Zahlen unter einer Taste zeigen, welche Makros sie verwenden.\n\nBINDS EINRICHTEN\nÖffne das gewünschte Makro und klicke auf SETUP. Drücke danach die gewünschte Tastatur-, Maus- oder XInput-Controller-Taste. Mit Save Binds speichern.\n\nMAKROS\nDrag: Trigger halten und Action-Bind ausführen. Pick Up: Pickup-Taste wiederholen; Delay einstellen. Pickaxe/Shotgun/Sprint: Edit-Trigger und Ausgabe festlegen. Auto Place: Wall, Floor, Stairs und Roof separat binden. Double Edit: Trigger, Key 1 und Key 2 in der richtigen Reihenfolge setzen. Reset Building: Trigger, Edit, Reset und Delay setzen.\n\nSTART\nStart oder Start All drücken. Der Start/Stop-Bind und das Tray-Menü beenden laufende Makros. Freie Bindings bleiben verfügbar; Rangfunktionen folgen deiner Discord-Rolle.";
+			return mode.HasValue ? GetGermanMacroGuide(mode.Value) : GetGermanOverviewGuide();
 		}
 		if (_language == "Polski")
 		{
-			return "MAPA KLAWIATURY\nNumery pod klawiszem pokazują, których makr używa dane wejście.\n\nKONFIGURACJA BINDÓW\nOtwórz makro i kliknij SETUP. Naciśnij wybrany klawisz klawiatury, przycisk myszy lub przycisk kontrolera XInput. Zapisz przez Save Binds.\n\nMAKRA\nDrag: przytrzymaj Trigger i użyj Action Bind. Pick Up: powtarzaj klawisz podnoszenia i ustaw opóźnienie. Pickaxe/Shotgun/Sprint: ustaw Trigger edycji i wyjście. Auto Place: ustaw osobno Wall, Floor, Stairs i Roof. Double Edit: ustaw Trigger, Key 1 i Key 2 w poprawnej kolejności. Reset Building: ustaw Trigger, Edit, Reset i opóźnienie.\n\nSTART\nUżyj Start lub Start All. Bind Start/Stop i menu zasobnika zatrzymują aktywne makra. Darmowe bindy są dostępne; funkcje rang zależą od roli Discord.";
+			return mode.HasValue ? GetPolishMacroGuide(mode.Value) : GetPolishOverviewGuide();
 		}
-		return "KEYBOARD MAP NUMBERS\nThe small number strip under a key tells you which macro uses that input. If several macros use the same key, their numbers are shown separated by /. Hover a key to see the full macro names.\n"
-			+ "1 · DRAG MACRO\nOpen Drag Macro → Setup. Set the Trigger to the key/button you will hold, then set the Action Bind to the in-game input the macro should hold. Set the delay if needed and press Start. Release the trigger to release the action.\n\n"
-			+ "2 · PICK UP\nOpen Pick Up → Setup. Set the Trigger you will hold and the Pickup/Interact output key. Set the repeat delay (0 ms is fastest), then start the module. Release the trigger to stop.\n\n"
-			+ "3 · PICKAXE PULLOUT\nOpen Pickaxe Pullout → Setup. Choose the edit trigger and the in-game pickaxe key. The pickaxe output runs after the edit trigger is released; adjust its delay if the game misses it.\n\n"
-			+ "4 · SHOTGUN PULLOUT\nOpen Shotgun Pullout → Setup. Choose the edit trigger, the weapon-slot/output key, and the delay. Start it, then edit once in a safe area to confirm the slot.\n\n"
-			+ "5 · SPRINT EDIT\nOpen Sprint Edit → Setup. Choose the edit trigger and sprint output key. Set the delay, start the module, and release the edit trigger to run the sprint input.\n\n"
-			+ "6 · AUTO PLACE\nOpen Auto Place → Setup. Assign separate Wall, Floor, Stairs, and Roof triggers, then set the Place output. Select the building pieces you want enabled and start Auto Place.\n\n"
-			+ "7 · DOUBLE EDIT\nOpen Double Edit → Setup. Set the hold trigger, then set Key 1 and Key 2 in the exact order your in-game edit binds require. Start and hold the trigger for the two-input sequence. The delay can stay at 0 ms; increase it slightly if an input is missed.\n\n"
-			+ "8 · RESET BUILDING\nOpen Reset Building → Setup. Set its own trigger, Edit input, Reset input, and Edit → Reset delay. The sequence sends Edit, waits, then Reset. This feature requires an eligible rank.\n\n"
-			+ "HOW TO RECORD A BIND\nClick the bind field in Setup, press the key or mouse/controller button you want, then use Save Binds. To change it later, click the same field and press a replacement input. Use a unique trigger for each macro you want to run separately.\n\n"
-			+ "START AND INPUT NOTES\nUse a module's Start button or Start All. Your Start/Stop bind and the tray menu stop active macros. Keyboard, mouse buttons, scroll wheel, and supported XInput controller buttons can be triggers. Macro outputs are keyboard/mouse inputs on this Windows PC. Free binds stay editable; ranked modules follow the Discord role shown in the app.";
+		return mode.HasValue ? GetEnglishMacroGuide(mode.Value) : GetEnglishOverviewGuide();
+	}
+
+	private string GetEnglishOverviewGuide()
+	{
+		return "SZENDO MACRO  ·  QUICK GUIDE\n\n"
+			+ "Pick a macro on the left, or click the circled ⓘ on a macro page to open that macro's own step-by-step bind guide.\n\n"
+			+ "HOW TO SET ANY BIND\n"
+			+ "1. Click the green bind button on the macro page (TRIGGER, EDIT BIND, SELECT EDIT BIND ...).\n"
+			+ "2. When the capture window says WAITING FOR INPUT, press the key, mouse button or controller button you use in the game.\n"
+			+ "3. The bind saves automatically. SAVE BINDS at the top right saves everything again; if saving fails, the status shows SAVE FAILED.\n"
+			+ "4. CLEAR BIND removes a bind. ESC cancels without changing anything. If the capture window ignores your input, click its window once so it has focus.\n\n"
+			+ "WHAT TO PUT ON EACH CARD\n"
+			+ "TRIGGER = the key the macro listens for. You hold or tap it in-game.\n"
+			+ "Output bind (SELECT EDIT, PICKUP, PICKAXE, SHOTGUN, SPRINT, EDIT, SELECT, RESET, PLACE) = the key the macro presses for you. Put the SAME key here that you use in Fortnite for that action.\n"
+			+ "EDIT BIND in Pickaxe / Shotgun / Sprint Edit and in Double Edit = your real in-game Edit key.\n"
+			+ "Use a separate trigger for each macro you want to run separately.\n\n"
+			+ "GOOD TO KNOW\n"
+			+ "- Every macro starts with a 1 ms delay. If the game misses inputs, raise it by 5–10 ms.\n"
+			+ "- The Start / Stop bind (F8 by default) stops every running macro and beats macro triggers.\n"
+			+ "- Free macros work without a rank. Double Edit and Reset Building need an eligible Discord role.\n\n"
+			+ "MACROS AT A GLANCE\n"
+			+ "1 · Drag Macro - Hold TRIGGER to hold SELECT EDIT BIND. Let go to release it.\n"
+			+ "2 · Pickup Macro - Hold TRIGGER to repeat PICKUP BIND every DELAY ms. Let go to stop.\n"
+			+ "3 · Pickaxe Edit - Set EDIT BIND to your in-game Edit key. When you let go of Edit, it taps PICKAXE BIND once.\n"
+			+ "4 · Shotgun Edit - Set EDIT BIND to your in-game Edit key. When you let go of Edit, it taps SHOTGUN BIND once.\n"
+			+ "5 · Sprint Edit - Set EDIT BIND to your in-game Edit key. When you let go of Edit, it taps SPRINT BIND once.\n"
+			+ "6 · Auto Place - Set WALL, FLOOR, STAIRS and ROOF to your building keys and PLACE BIND to your in-game Place input (usually MOUSE 1). Hold a building key in-game to keep placing. Binds save automatically.\n"
+			+ "7 · Double Edit (rank) - Hold TRIGGER: it taps EDIT BIND, then SELECT BIND, and repeats. Let go to stop.\n"
+			+ "8 · Reset Building (rank) - Press TRIGGER once: it taps EDIT BIND, waits DELAY ms, then taps RESET BIND.";
+	}
+
+	private string GetEnglishMacroGuide(MacroMode mode)
+	{
+		return mode switch
+		{
+			MacroMode.Drag => "DRAG MACRO  ·  SETUP GUIDE\n\n"
+				+ "WHAT IT DOES\nWhile you hold TRIGGER, the macro holds SELECT EDIT BIND for you.\n\n"
+				+ "SETUP\n"
+				+ "1. TRIGGER - click it and press the key or mouse button you want to hold to start dragging (for example a side mouse button).\n"
+				+ "2. SELECT EDIT BIND - click it and press the in-game input that should stay held while you drag (for example MOUSE 1 / left click).\n"
+				+ "3. DELAY (MS) - how long it waits before holding SELECT EDIT BIND. Default: 1 ms. Raise it only if the game reacts too early.\n\n"
+				+ "START\nPress START MACRO (or START ALL on the dashboard), then hold TRIGGER in-game. Let go of TRIGGER to release SELECT EDIT BIND.\n\n"
+				+ "NOTE\nChoose a trigger that is not your normal fire / aim button, so the macro does not mix with your in-game action. Binds save automatically; SAVE BINDS saves again.",
+			MacroMode.Pickup => "PICKUP MACRO  ·  SETUP GUIDE\n\n"
+				+ "WHAT IT DOES\nWhile you hold TRIGGER, the macro presses PICKUP BIND again and again until you let go.\n\n"
+				+ "SETUP\n"
+				+ "1. TRIGGER - the key or mouse button you hold to repeat pickup (for example F or a side mouse button).\n"
+				+ "2. PICKUP BIND - the in-game key that picks up / interacts. Put your Fortnite Pickup / Interact / Use key here (default E or F).\n"
+				+ "3. DELAY (MS) - pause between repeated presses. Default: 1 ms; 0 ms is the fastest. Raise it by 5–10 ms if the game skips a pickup.\n\n"
+				+ "START\nPress START MACRO, then hold TRIGGER in-game. Release TRIGGER to stop.\n\n"
+				+ "NOTE\nDo not use the same key for TRIGGER and PICKUP BIND. Binds save automatically; SAVE BINDS saves again.",
+			MacroMode.PickaxeEdit => "PICKAXE EDIT  ·  SETUP GUIDE\n\n"
+				+ "WHAT IT DOES\nAfter you let go of your Edit key, the macro taps PICKAXE BIND once.\n\n"
+				+ "SETUP\n"
+				+ "1. EDIT BIND (IN-GAME) - the exact key or button you press in Fortnite to edit a build. Set it to the SAME key as your in-game Edit bind.\n"
+				+ "2. PICKAXE BIND - the key that pulls out your pickaxe / harvesting tool in Fortnite.\n"
+				+ "3. DELAY (MS) - how long after pressing Edit the macro waits before it can fire. Default: 1 ms. Raise it if the pickaxe does not come out.\n\n"
+				+ "START\nPress START MACRO, then use your Edit key in-game. When you release Edit, the macro taps PICKAXE BIND once.\n\n"
+				+ "NOTE\nBinds save automatically; SAVE BINDS saves again.",
+			MacroMode.ShotgunEdit => "SHOTGUN EDIT  ·  SETUP GUIDE\n\n"
+				+ "WHAT IT DOES\nAfter you let go of your Edit key, the macro taps SHOTGUN BIND once.\n\n"
+				+ "SETUP\n"
+				+ "1. EDIT BIND (IN-GAME) - the exact key or button you press in Fortnite to edit a build. Set it to the SAME key as your in-game Edit bind.\n"
+				+ "2. SHOTGUN BIND - the weapon slot key that equips your shotgun in Fortnite (for example 2).\n"
+				+ "3. DELAY (MS) - how long after pressing Edit the macro waits before it can fire. Default: 1 ms. Raise it if the shotgun does not come out.\n\n"
+				+ "START\nPress START MACRO, then use your Edit key in-game. When you release Edit, the macro taps SHOTGUN BIND once.\n\n"
+				+ "NOTE\nBinds save automatically; SAVE BINDS saves again.",
+			MacroMode.SprintEdit => "SPRINT EDIT  ·  SETUP GUIDE\n\n"
+				+ "WHAT IT DOES\nAfter you let go of your Edit key, the macro taps SPRINT BIND once.\n\n"
+				+ "SETUP\n"
+				+ "1. EDIT BIND (IN-GAME) - the exact key or button you press in Fortnite to edit a build. Set it to the SAME key as your in-game Edit bind.\n"
+				+ "2. SPRINT BIND - the in-game key you use for sprinting (for example Left Shift).\n"
+				+ "3. DELAY (MS) - how long after pressing Edit the macro waits before it can fire. Default: 1 ms. Raise it if sprint does not start.\n\n"
+				+ "START\nPress START MACRO, then use your Edit key in-game. When you release Edit, the macro taps SPRINT BIND once.\n\n"
+				+ "NOTE\nBinds save automatically; SAVE BINDS saves again.",
+			MacroMode.AutoPlace => "AUTO PLACE  ·  SETUP GUIDE\n\n"
+				+ "WHAT IT DOES\nWhile you hold one of your building keys, the macro taps PLACE BIND for you, so you place piece after piece without clicking Place yourself.\n\n"
+				+ "SETUP\n"
+				+ "1. WALL, FLOOR, STAIRS, ROOF - click each card and press the SAME key or mouse button you use in Fortnite to start that piece (for example R, F, B, V or side mouse buttons). These are your triggers: the game builds the piece, the macro only places it. Set at least one.\n"
+				+ "2. PLACE BIND - click it and press your in-game Place input (usually MOUSE 1 / left click). This is what the macro presses for you.\n"
+				+ "3. DELAY (MS) - time between Place presses while you hold a building key. Default: 1 ms; the repeat has a safe minimum interval of about 25 ms. Raise it if the game cannot keep up.\n\n"
+				+ "START\nPress START MACRO (mark Auto Place in the sidebar or on the dashboard for START ALL), then hold a building key in-game. Let go of the key to stop placing.\n\n"
+				+ "GOOD TO KNOW\n- Each piece needs a different key, and at least one piece key must be set, otherwise the macro will not start.\n- Binds save automatically. If the cards show your keys, they are saved; SAVE BINDS saves them again.",
+			MacroMode.DoubleEdit => "DOUBLE EDIT  ·  SETUP GUIDE\n\n"
+				+ "WHAT IT DOES\nWhile you hold TRIGGER, the macro taps EDIT BIND, then SELECT BIND, and repeats the sequence. Release TRIGGER to stop.\n\n"
+				+ "SETUP\n"
+				+ "1. TRIGGER - click it and press the key you want to hold to run the sequence. Pick a key that is NOT your in-game Edit or Select key (for example a side mouse button).\n"
+				+ "2. EDIT BIND - click it and press your in-game Edit key, the key that enters edit mode (for example G, or your custom Edit key).\n"
+				+ "3. SELECT BIND - click it and press the input that selects / confirms the edit after Edit (for example MOUSE 1 / left click or your confirm key).\n"
+				+ "4. DELAY (MS) - controls how long each tap is held and the pause between cycles. Default: 1 ms. Raise it (for example 10–25 ms) if the game misses a tap.\n\n"
+				+ "START\nPress START MACRO, hold TRIGGER in-game to run the sequence, and release TRIGGER to stop.\n\n"
+				+ "NOTE\nAll three binds are required. Binds save automatically; SAVE BINDS saves again. This module needs an eligible Discord role.",
+			MacroMode.ResetBuilding => "RESET BUILDING  ·  SETUP GUIDE\n\n"
+				+ "WHAT IT DOES\nEach press of TRIGGER taps EDIT BIND, waits, then taps RESET BIND once. It does not press Confirm.\n\n"
+				+ "SETUP\n"
+				+ "1. TRIGGER - a separate key that Fortnite does not use (for example F6). Pressing it runs the whole sequence once.\n"
+				+ "2. EDIT BIND - your in-game Edit key, the key that opens the edit grid (the app starts with Q; the Fortnite default is G - set whichever you use).\n"
+				+ "3. RESET BIND - your in-game Reset Building Piece key (the app starts with Wheel Down).\n"
+				+ "4. EDIT → RESET DELAY (MS) - pause between the Edit tap and the Reset tap. Default: 1 ms. Raise it (for example 20–50 ms) if Reset happens before the edit menu opens.\n\n"
+				+ "START\nPress START MACRO, then press TRIGGER once while looking at a build you want to reset.\n\n"
+				+ "NOTE\nAll three binds are required. Binds save automatically; SAVE BINDS saves again. This module needs an eligible Discord role.",
+			_ => "Open a macro page and click its circled ⓘ button to see its setup guide."
+		};
+	}
+
+	private string GetGermanOverviewGuide()
+	{
+		return "SZENDO MACRO  ·  KURZANLEITUNG\n\n"
+			+ "Wähle links ein Makro, oder klicke auf einer Makro-Seite auf das ⓘ, um die Schritt-für-Schritt-Anleitung genau für dieses Makro zu öffnen.\n\n"
+			+ "SO RICHTEST DU EINEN BIND EIN\n"
+			+ "1. Klicke auf der Makro-Seite auf die grüne Bind-Taste (TRIGGER, EDIT BIND, SELECT EDIT BIND ...).\n"
+			+ "2. Wenn das Fenster WAITING FOR INPUT zeigt, drücke die Taste, Maustaste oder Controller-Taste, die du im Spiel benutzt.\n"
+			+ "3. Der Bind wird automatisch gespeichert. SAVE BINDS oben rechts speichert noch einmal alles; schlägt das Speichern fehl, steht dort SAVE FAILED.\n"
+			+ "4. CLEAR BIND löscht einen Bind. ESC bricht ab, ohne etwas zu ändern. Reagiert das Aufnahmefenster nicht, klicke es einmal an, damit es den Fokus hat.\n\n"
+			+ "WAS GEHÖRT AUF DIE KARTEN?\n"
+			+ "TRIGGER = die Taste, auf die das Makro hört. Du hältst oder drückst sie im Spiel.\n"
+			+ "Ausgabe-Bind (SELECT EDIT, PICKUP, PICKAXE, SHOTGUN, SPRINT, EDIT, SELECT, RESET, PLACE) = die Taste, die das Makro für dich drückt. Trage hier dieselbe Taste ein, die du in Fortnite für diese Aktion benutzt.\n"
+			+ "EDIT BIND bei Pickaxe / Shotgun / Sprint Edit und bei Double Edit = deine echte Edit-Taste im Spiel.\n"
+			+ "Nutze für jedes Makro, das du einzeln starten willst, einen eigenen Trigger.\n\n"
+			+ "GUT ZU WISSEN\n"
+			+ "- Jedes Makro startet mit 1 ms Verzögerung. Wenn das Spiel Eingaben verpasst, erhöhe sie um 5–10 ms.\n"
+			+ "- Der Start/Stop-Bind (standardmäßig F8) stoppt alle laufenden Makros und hat Vorrang vor Makro-Triggern.\n"
+			+ "- Freie Makros brauchen keinen Rang. Double Edit und Reset Building brauchen eine passende Discord-Rolle.\n\n"
+			+ "DIE MAKROS AUF EINEN BLICK\n"
+			+ "1 · Drag Macro - TRIGGER halten, dann wird SELECT EDIT BIND gehalten. Loslassen gibt SELECT EDIT BIND frei.\n"
+			+ "2 · Pickup Macro - TRIGGER halten, dann wiederholt es PICKUP BIND alle DELAY ms. Loslassen stoppt.\n"
+			+ "3 · Pickaxe Edit - EDIT BIND auf deine Edit-Taste setzen. Beim Loslassen von Edit wird PICKAXE BIND einmal gedrückt.\n"
+			+ "4 · Shotgun Edit - EDIT BIND auf deine Edit-Taste setzen. Beim Loslassen von Edit wird SHOTGUN BIND einmal gedrückt.\n"
+			+ "5 · Sprint Edit - EDIT BIND auf deine Edit-Taste setzen. Beim Loslassen von Edit wird SPRINT BIND einmal gedrückt.\n"
+			+ "6 · Auto Place - WALL, FLOOR, STAIRS und ROOF auf deine Bau-Tasten setzen und PLACE BIND auf deine Platzieren-Taste (meist MOUSE 1). Baustaste im Spiel halten, um weiter zu platzieren. Binds werden automatisch gespeichert.\n"
+			+ "7 · Double Edit (Rang) - TRIGGER halten: drückt EDIT BIND, dann SELECT BIND, und wiederholt. Loslassen stoppt.\n"
+			+ "8 · Reset Building (Rang) - TRIGGER einmal drücken: drückt EDIT BIND, wartet DELAY ms, dann RESET BIND.";
+	}
+
+	private string GetGermanMacroGuide(MacroMode mode)
+	{
+		return mode switch
+		{
+			MacroMode.Drag => "DRAG MACRO  ·  EINRICHTEN\n\n"
+				+ "WAS ES MACHT\nSolange du TRIGGER hältst, hält das Makro SELECT EDIT BIND für dich.\n\n"
+				+ "EINRICHTEN\n"
+				+ "1. TRIGGER - anklicken und die Taste oder Maustaste drücken, die du zum Ziehen hältst (z. B. eine Seitentaste der Maus).\n"
+				+ "2. SELECT EDIT BIND - anklicken und die Eingabe drücken, die beim Ziehen gehalten bleiben soll (z. B. MOUSE 1 / Linksklick).\n"
+				+ "3. DELAY (MS) - Wartezeit, bevor SELECT EDIT BIND gehalten wird. Standard: 1 ms. Erhöhe sie nur, wenn das Spiel zu früh reagiert.\n\n"
+				+ "START\nSTART MACRO (oder START ALL im Dashboard) drücken, dann TRIGGER im Spiel halten. TRIGGER loslassen gibt SELECT EDIT BIND wieder frei.\n\n"
+				+ "HINWEIS\nNimm als Trigger nicht deine normale Feuer-/Zieltaste, damit sich das Makro nicht mit deiner Aktion im Spiel mischt. Binds werden automatisch gespeichert; SAVE BINDS speichert noch einmal.",
+			MacroMode.Pickup => "PICKUP MACRO  ·  EINRICHTEN\n\n"
+				+ "WAS ES MACHT\nSolange du TRIGGER hältst, drückt das Makro PICKUP BIND immer wieder, bis du loslässt.\n\n"
+				+ "EINRICHTEN\n"
+				+ "1. TRIGGER - die Taste oder Maustaste, die du zum Wiederholen hältst (z. B. F oder eine Maustaste).\n"
+				+ "2. PICKUP BIND - die Taste zum Aufheben / Benutzen im Spiel. Trage deine Fortnite-Taste für Aufheben / Interagieren ein (Standard E oder F).\n"
+				+ "3. DELAY (MS) - Pause zwischen den Wiederholungen. Standard: 1 ms; 0 ms ist am schnellsten. Erhöhe sie um 5–10 ms, wenn das Spiel ein Aufheben verpasst.\n\n"
+				+ "START\nSTART MACRO drücken, dann TRIGGER im Spiel halten. TRIGGER loslassen stoppt.\n\n"
+				+ "HINWEIS\nNutze nicht dieselbe Taste für TRIGGER und PICKUP BIND. Binds werden automatisch gespeichert; SAVE BINDS speichert noch einmal.",
+			MacroMode.PickaxeEdit => "PICKAXE EDIT  ·  EINRICHTEN\n\n"
+				+ "WAS ES MACHT\nNachdem du deine Edit-Taste losgelassen hast, drückt das Makro PICKAXE BIND einmal.\n\n"
+				+ "EINRICHTEN\n"
+				+ "1. EDIT BIND (IN-GAME) - genau die Taste oder Maustaste, mit der du in Fortnite einen Bau editierst. Setze sie auf dieselbe Taste wie deinen Edit-Bind im Spiel.\n"
+				+ "2. PICKAXE BIND - die Taste, mit der du in Fortnite deine Spitzhacke hervorholst.\n"
+				+ "3. DELAY (MS) - wie lange das Makro nach dem Edit-Druck wartet, bevor es auslösen kann. Standard: 1 ms. Erhöhe sie, wenn die Spitzhacke nicht kommt.\n\n"
+				+ "START\nSTART MACRO drücken, dann im Spiel deine Edit-Taste benutzen. Beim Loslassen von Edit drückt das Makro PICKAXE BIND einmal.\n\n"
+				+ "HINWEIS\nBinds werden automatisch gespeichert; SAVE BINDS speichert noch einmal.",
+			MacroMode.ShotgunEdit => "SHOTGUN EDIT  ·  EINRICHTEN\n\n"
+				+ "WAS ES MACHT\nNachdem du deine Edit-Taste losgelassen hast, drückt das Makro SHOTGUN BIND einmal.\n\n"
+				+ "EINRICHTEN\n"
+				+ "1. EDIT BIND (IN-GAME) - genau die Taste oder Maustaste, mit der du in Fortnite einen Bau editierst. Setze sie auf dieselbe Taste wie deinen Edit-Bind im Spiel.\n"
+				+ "2. SHOTGUN BIND - die Waffenplatz-Taste, die deine Schrotflinte auswählt (z. B. 2).\n"
+				+ "3. DELAY (MS) - wie lange das Makro nach dem Edit-Druck wartet, bevor es auslösen kann. Standard: 1 ms. Erhöhe sie, wenn die Schrotflinte nicht kommt.\n\n"
+				+ "START\nSTART MACRO drücken, dann im Spiel deine Edit-Taste benutzen. Beim Loslassen von Edit drückt das Makro SHOTGUN BIND einmal.\n\n"
+				+ "HINWEIS\nBinds werden automatisch gespeichert; SAVE BINDS speichert noch einmal.",
+			MacroMode.SprintEdit => "SPRINT EDIT  ·  EINRICHTEN\n\n"
+				+ "WAS ES MACHT\nNachdem du deine Edit-Taste losgelassen hast, drückt das Makro SPRINT BIND einmal.\n\n"
+				+ "EINRICHTEN\n"
+				+ "1. EDIT BIND (IN-GAME) - genau die Taste oder Maustaste, mit der du in Fortnite einen Bau editierst. Setze sie auf dieselbe Taste wie deinen Edit-Bind im Spiel.\n"
+				+ "2. SPRINT BIND - deine Sprint-Taste im Spiel (z. B. Left Shift).\n"
+				+ "3. DELAY (MS) - wie lange das Makro nach dem Edit-Druck wartet, bevor es auslösen kann. Standard: 1 ms. Erhöhe sie, wenn Sprint nicht startet.\n\n"
+				+ "START\nSTART MACRO drücken, dann im Spiel deine Edit-Taste benutzen. Beim Loslassen von Edit drückt das Makro SPRINT BIND einmal.\n\n"
+				+ "HINWEIS\nBinds werden automatisch gespeichert; SAVE BINDS speichert noch einmal.",
+			MacroMode.AutoPlace => "AUTO PLACE  ·  EINRICHTEN\n\n"
+				+ "WAS ES MACHT\nSolange du eine deiner Bau-Tasten hältst, drückt das Makro PLACE BIND für dich, sodass du Bauteil für Bauteil platzieren kannst, ohne selbst auf Platzieren zu klicken.\n\n"
+				+ "EINRICHTEN\n"
+				+ "1. WALL, FLOOR, STAIRS, ROOF - auf jede Karte klicken und dieselbe Taste oder Maustaste drücken, mit der du in Fortnite dieses Bauteil startest (z. B. R, F, B, V oder Maustasten). Das sind deine Trigger: Das Spiel baut das Teil, das Makro platziert es nur. Mindestens eines muss gesetzt sein.\n"
+				+ "2. PLACE BIND - anklicken und deine Platzieren-Eingabe im Spiel drücken (meist MOUSE 1 / Linksklick). Das drückt das Makro für dich.\n"
+				+ "3. DELAY (MS) - Zeit zwischen den Platzier-Drücken, während du eine Bau-Taste hältst. Standard: 1 ms; der Wiederholabstand hat ein sicheres Minimum von etwa 25 ms. Erhöhe sie, wenn das Spiel nicht hinterherkommt.\n\n"
+				+ "START\nSTART MACRO drücken (oder Auto Place links/im Dashboard für START ALL markieren), dann im Spiel eine Bau-Taste halten. Taste loslassen stoppt das Platzieren.\n\n"
+				+ "GUT ZU WISSEN\n- Jedes Bauteil braucht eine andere Taste und mindestens eine Bauteil-Taste muss gesetzt sein, sonst startet das Makro nicht.\n- Binds werden automatisch gespeichert. Wenn auf den Karten deine Tasten stehen, sind sie gespeichert; SAVE BINDS speichert noch einmal.",
+			MacroMode.DoubleEdit => "DOUBLE EDIT  ·  EINRICHTEN\n\n"
+				+ "WAS ES MACHT\nSolange du TRIGGER hältst, drückt das Makro EDIT BIND, dann SELECT BIND, und wiederholt die Folge. TRIGGER loslassen stoppt.\n\n"
+				+ "EINRICHTEN\n"
+				+ "1. TRIGGER - anklicken und die Taste drücken, die du zum Ausführen hältst. Nimm eine Taste, die NICHT deine Edit- oder Select-Taste im Spiel ist (z. B. eine Seitentaste der Maus).\n"
+				+ "2. EDIT BIND - anklicken und deine Edit-Taste im Spiel drücken, die den Editiermodus öffnet (z. B. G oder deine eigene Edit-Taste).\n"
+				+ "3. SELECT BIND - anklicken und die Eingabe drücken, die den Edit danach auswählt / bestätigt (z. B. MOUSE 1 / Linksklick oder deine Bestätigen-Taste).\n"
+				+ "4. DELAY (MS) - steuert die Dauer jedes Drucks und die Pause zwischen den Durchläufen. Standard: 1 ms. Erhöhe sie (z. B. 10–25 ms), wenn das Spiel einen Druck verpasst.\n\n"
+				+ "START\nSTART MACRO drücken, TRIGGER im Spiel halten, um die Folge auszuführen, und TRIGGER loslassen zum Stoppen.\n\n"
+				+ "HINWEIS\nAlle drei Binds sind Pflicht. Binds werden automatisch gespeichert; SAVE BINDS speichert noch einmal. Dieses Modul braucht eine passende Discord-Rolle.",
+			MacroMode.ResetBuilding => "RESET BUILDING  ·  EINRICHTEN\n\n"
+				+ "WAS ES MACHT\nJeder Druck auf TRIGGER drückt EDIT BIND, wartet, dann drückt es einmal RESET BIND. Es drückt kein Confirm.\n\n"
+				+ "EINRICHTEN\n"
+				+ "1. TRIGGER - eine eigene Taste, die Fortnite nicht benutzt (z. B. F6). Ein Druck führt die ganze Folge einmal aus.\n"
+				+ "2. EDIT BIND - deine Edit-Taste im Spiel, die das Editier-Raster öffnet (die App startet mit Q; Fortnite-Standard ist G - nimm die, die du benutzt).\n"
+				+ "3. RESET BIND - deine Taste für Bauteil zurücksetzen im Spiel (die App startet mit Wheel Down).\n"
+				+ "4. EDIT → RESET DELAY (MS) - Pause zwischen Edit-Druck und Reset-Druck. Standard: 1 ms. Erhöhe sie (z. B. 20–50 ms), wenn Reset kommt, bevor das Edit-Menü offen ist.\n\n"
+				+ "START\nSTART MACRO drücken, dann TRIGGER einmal drücken, während du ein Bauteil ansiehst, das du zurücksetzen willst.\n\n"
+				+ "HINWEIS\nAlle drei Binds sind Pflicht. Binds werden automatisch gespeichert; SAVE BINDS speichert noch einmal. Dieses Modul braucht eine passende Discord-Rolle.",
+			_ => "Öffne eine Makro-Seite und klicke auf das ⓘ, um die Anleitung zu sehen."
+		};
+	}
+
+	private string GetPolishOverviewGuide()
+	{
+		return "SZENDO MACRO  ·  SZYBKI PRZEWODNIK\n\n"
+			+ "Wybierz makro po lewej albo kliknij ⓘ na stronie makra, aby otworzyć instrukcję krok po kroku dla tego makra.\n\n"
+			+ "JAK USTAWIĆ BIND\n"
+			+ "1. Kliknij zielony przycisk bindu na stronie makra (TRIGGER, EDIT BIND, SELECT EDIT BIND ...).\n"
+			+ "2. Gdy okno pokaże WAITING FOR INPUT, naciśnij klawisz, przycisk myszy lub przycisk pada, którego używasz w grze.\n"
+			+ "3. Bind zapisuje się automatycznie. SAVE BINDS w prawym górnym rogu zapisze wszystko ponownie; jeśli zapis się nie uda, pojawi się SAVE FAILED.\n"
+			+ "4. CLEAR BIND usuwa bind. ESC anuluje bez zmian. Jeśli okno przechwytywania nie reaguje, kliknij je raz, żeby miało fokus.\n\n"
+			+ "CO WPISAĆ W KARTY\n"
+			+ "TRIGGER = klawisz, którego słucha makro. Przytrzymujesz go lub naciskasz w grze.\n"
+			+ "Bind wyjściowy (SELECT EDIT, PICKUP, PICKAXE, SHOTGUN, SPRINT, EDIT, SELECT, RESET, PLACE) = klawisz, który makro naciska za Ciebie. Wpisz tu ten sam klawisz, którego używasz w Fortnite do tej czynności.\n"
+			+ "EDIT BIND w Pickaxe / Shotgun / Sprint Edit oraz w Double Edit = Twój prawdziwy klawisz Edit w grze.\n"
+			+ "Dla każdego makra, które chcesz uruchamiać osobno, użyj osobnego triggera.\n\n"
+			+ "WARTO WIEDZIEĆ\n"
+			+ "- Każde makro startuje z opóźnieniem 1 ms. Jeśli gra gubi wejścia, zwiększ je o 5–10 ms.\n"
+			+ "- Bind Start / Stop (domyślnie F8) zatrzymuje wszystkie działające makra i ma pierwszeństwo przed triggerami.\n"
+			+ "- Darmowe makra nie wymagają rangi. Double Edit i Reset Building wymagają odpowiedniej roli Discord.\n\n"
+			+ "MAKRA W SKRÓCIE\n"
+			+ "1 · Drag Macro - przytrzymaj TRIGGER, makro przytrzyma SELECT EDIT BIND. Puść, aby zwolnić.\n"
+			+ "2 · Pickup Macro - przytrzymaj TRIGGER, makro powtarza PICKUP BIND co DELAY ms. Puść, aby zatrzymać.\n"
+			+ "3 · Pickaxe Edit - ustaw EDIT BIND na swój klawisz Edit. Po puszczeniu Edit makro naciska raz PICKAXE BIND.\n"
+			+ "4 · Shotgun Edit - ustaw EDIT BIND na swój klawisz Edit. Po puszczeniu Edit makro naciska raz SHOTGUN BIND.\n"
+			+ "5 · Sprint Edit - ustaw EDIT BIND na swój klawisz Edit. Po puszczeniu Edit makro naciska raz SPRINT BIND.\n"
+			+ "6 · Auto Place - ustaw WALL, FLOOR, STAIRS i ROOF na swoje klawisze budowania, a PLACE BIND na swój klawisz Place (zwykle MOUSE 1). Przytrzymaj klawisz budowania w grze, aby stawiać kolejne elementy. Bindy zapisują się automatycznie.\n"
+			+ "7 · Double Edit (ranga) - przytrzymaj TRIGGER: makro naciska EDIT BIND, potem SELECT BIND, i powtarza. Puść, aby zatrzymać.\n"
+			+ "8 · Reset Building (ranga) - naciśnij raz TRIGGER: makro naciska EDIT BIND, czeka DELAY ms, potem RESET BIND.";
+	}
+
+	private string GetPolishMacroGuide(MacroMode mode)
+	{
+		return mode switch
+		{
+			MacroMode.Drag => "DRAG MACRO  ·  KONFIGURACJA\n\n"
+				+ "CO ROBI\nGdy trzymasz TRIGGER, makro przytrzymuje za Ciebie SELECT EDIT BIND.\n\n"
+				+ "KONFIGURACJA\n"
+				+ "1. TRIGGER - kliknij i naciśnij klawisz lub przycisk myszy, który chcesz trzymać, aby zacząć przeciąganie (np. boczny przycisk myszy).\n"
+				+ "2. SELECT EDIT BIND - kliknij i naciśnij wejście w grze, które ma być trzymane podczas przeciągania (np. MOUSE 1 / lewy przycisk).\n"
+				+ "3. DELAY (MS) - ile makro czeka, zanim zacznie trzymać SELECT EDIT BIND. Domyślnie: 1 ms. Zwiększ tylko, jeśli gra reaguje za wcześnie.\n\n"
+				+ "START\nNaciśnij START MACRO (lub START ALL na panelu), potem przytrzymaj TRIGGER w grze. Puść TRIGGER, aby zwolnić SELECT EDIT BIND.\n\n"
+				+ "WSKAZÓWKA\nNie ustawiaj jako triggera swojego zwykłego klawisza strzału / celowania, żeby makro nie mieszało się z akcją w grze. Bindy zapisują się automatycznie; SAVE BINDS zapisze ponownie.",
+			MacroMode.Pickup => "PICKUP MACRO  ·  KONFIGURACJA\n\n"
+				+ "CO ROBI\nGdy trzymasz TRIGGER, makro naciska PICKUP BIND raz za razem, aż puścisz.\n\n"
+				+ "KONFIGURACJA\n"
+				+ "1. TRIGGER - klawisz lub przycisk myszy, który trzymasz, aby powtarzać podnoszenie (np. F lub boczny przycisk myszy).\n"
+				+ "2. PICKUP BIND - klawisz w grze, który podnosi / używa przedmiotów. Wpisz swój klawisz Pickup / Interact z Fortnite (domyślnie E lub F).\n"
+				+ "3. DELAY (MS) - przerwa między powtórzeniami. Domyślnie: 1 ms; 0 ms jest najszybsze. Zwiększ o 5–10 ms, jeśli gra pomija podnoszenie.\n\n"
+				+ "START\nNaciśnij START MACRO, potem przytrzymaj TRIGGER w grze. Puść TRIGGER, aby zatrzymać.\n\n"
+				+ "WSKAZÓWKA\nNie używaj tego samego klawisza dla TRIGGER i PICKUP BIND. Bindy zapisują się automatycznie; SAVE BINDS zapisze ponownie.",
+			MacroMode.PickaxeEdit => "PICKAXE EDIT  ·  KONFIGURACJA\n\n"
+				+ "CO ROBI\nPo puszczeniu klawisza Edit makro naciska raz PICKAXE BIND.\n\n"
+				+ "KONFIGURACJA\n"
+				+ "1. EDIT BIND (IN-GAME) - dokładnie ten klawisz lub przycisk, którego używasz w Fortnite do edycji budowli. Ustaw go tak samo jak swój klawisz Edit w grze.\n"
+				+ "2. PICKAXE BIND - klawisz, który wyciąga w Fortnite kilof / narzędzie do zbierania.\n"
+				+ "3. DELAY (MS) - ile makro czeka po naciśnięciu Edit, zanim może zadziałać. Domyślnie: 1 ms. Zwiększ, jeśli kilof się nie pojawia.\n\n"
+				+ "START\nNaciśnij START MACRO, potem użyj klawisza Edit w grze. Po puszczeniu Edit makro naciska raz PICKAXE BIND.\n\n"
+				+ "WSKAZÓWKA\nBindy zapisują się automatycznie; SAVE BINDS zapisze ponownie.",
+			MacroMode.ShotgunEdit => "SHOTGUN EDIT  ·  KONFIGURACJA\n\n"
+				+ "CO ROBI\nPo puszczeniu klawisza Edit makro naciska raz SHOTGUN BIND.\n\n"
+				+ "KONFIGURACJA\n"
+				+ "1. EDIT BIND (IN-GAME) - dokładnie ten klawisz lub przycisk, którego używasz w Fortnite do edycji budowli. Ustaw go tak samo jak swój klawisz Edit w grze.\n"
+				+ "2. SHOTGUN BIND - klawisz slota broni, który wybiera w Fortnite strzelbę (np. 2).\n"
+				+ "3. DELAY (MS) - ile makro czeka po naciśnięciu Edit, zanim może zadziałać. Domyślnie: 1 ms. Zwiększ, jeśli strzelba się nie pojawia.\n\n"
+				+ "START\nNaciśnij START MACRO, potem użyj klawisza Edit w grze. Po puszczeniu Edit makro naciska raz SHOTGUN BIND.\n\n"
+				+ "WSKAZÓWKA\nBindy zapisują się automatycznie; SAVE BINDS zapisze ponownie.",
+			MacroMode.SprintEdit => "SPRINT EDIT  ·  KONFIGURACJA\n\n"
+				+ "CO ROBI\nPo puszczeniu klawisza Edit makro naciska raz SPRINT BIND.\n\n"
+				+ "KONFIGURACJA\n"
+				+ "1. EDIT BIND (IN-GAME) - dokładnie ten klawisz lub przycisk, którego używasz w Fortnite do edycji budowli. Ustaw go tak samo jak swój klawisz Edit w grze.\n"
+				+ "2. SPRINT BIND - Twój klawisz sprintu w grze (np. Left Shift).\n"
+				+ "3. DELAY (MS) - ile makro czeka po naciśnięciu Edit, zanim może zadziałać. Domyślnie: 1 ms. Zwiększ, jeśli sprint nie startuje.\n\n"
+				+ "START\nNaciśnij START MACRO, potem użyj klawisza Edit w grze. Po puszczeniu Edit makro naciska raz SPRINT BIND.\n\n"
+				+ "WSKAZÓWKA\nBindy zapisują się automatycznie; SAVE BINDS zapisze ponownie.",
+			MacroMode.AutoPlace => "AUTO PLACE  ·  KONFIGURACJA\n\n"
+				+ "CO ROBI\nGdy trzymasz jeden z klawiszy budowania, makro naciska za Ciebie PLACE BIND, żebyś mógł stawiać element po elemencie bez klikania Place.\n\n"
+				+ "KONFIGURACJA\n"
+				+ "1. WALL, FLOOR, STAIRS, ROOF - kliknij każdą kartę i naciśnij ten sam klawisz lub przycisk myszy, którego używasz w Fortnite do rozpoczęcia danego elementu (np. R, F, B, V lub boczne przyciski myszy). To są Twoje triggery: gra buduje element, makro tylko go stawia. Musisz ustawić co najmniej jeden.\n"
+				+ "2. PLACE BIND - kliknij i naciśnij swój klawisz Place w grze (zwykle MOUSE 1 / lewy przycisk). To makro naciska za Ciebie.\n"
+				+ "3. DELAY (MS) - czas między naciśnięciami Place, gdy trzymasz klawisz budowania. Domyślnie: 1 ms; powtarzanie ma bezpieczne minimum około 25 ms. Zwiększ, jeśli gra nie nadąża.\n\n"
+				+ "START\nNaciśnij START MACRO (zaznacz Auto Place po lewej lub na panelu dla START ALL), potem przytrzymaj klawisz budowania w grze. Puść klawisz, aby przestać stawiać.\n\n"
+				+ "WARTO WIEDZIEĆ\n- Każdy element musi mieć inny klawisz i co najmniej jeden klawisz elementu musi być ustawiony, inaczej makro nie wystartuje.\n- Bindy zapisują się automatycznie. Jeśli na kartach widać Twoje klawisze, są zapisane; SAVE BINDS zapisze ponownie.",
+			MacroMode.DoubleEdit => "DOUBLE EDIT  ·  KONFIGURACJA\n\n"
+				+ "CO ROBI\nGdy trzymasz TRIGGER, makro naciska EDIT BIND, potem SELECT BIND, i powtarza sekwencję. Puść TRIGGER, aby zatrzymać.\n\n"
+				+ "KONFIGURACJA\n"
+				+ "1. TRIGGER - kliknij i naciśnij klawisz, który chcesz trzymać, aby uruchomić sekwencję. Wybierz klawisz, który NIE jest Twoim klawiszem Edit ani Select w grze (np. boczny przycisk myszy).\n"
+				+ "2. EDIT BIND - kliknij i naciśnij swój klawisz Edit w grze, który włącza tryb edycji (np. G lub własny klawisz Edit).\n"
+				+ "3. SELECT BIND - kliknij i naciśnij wejście, które wybiera / zatwierdza edycję po Edit (np. MOUSE 1 / lewy przycisk lub Twój klawisz zatwierdzania).\n"
+				+ "4. DELAY (MS) - steruje czasem każdego naciśnięcia i przerwą między cyklami. Domyślnie: 1 ms. Zwiększ (np. 10–25 ms), jeśli gra gubi naciśnięcie.\n\n"
+				+ "START\nNaciśnij START MACRO, przytrzymaj TRIGGER w grze, aby uruchomić sekwencję, i puść TRIGGER, aby zatrzymać.\n\n"
+				+ "WSKAZÓWKA\nWszystkie trzy bindy są wymagane. Bindy zapisują się automatycznie; SAVE BINDS zapisze ponownie. Ten moduł wymaga odpowiedniej roli Discord.",
+			MacroMode.ResetBuilding => "RESET BUILDING  ·  KONFIGURACJA\n\n"
+				+ "CO ROBI\nKażde naciśnięcie TRIGGER naciska EDIT BIND, czeka, a potem raz naciska RESET BIND. Nie naciska Confirm.\n\n"
+				+ "KONFIGURACJA\n"
+				+ "1. TRIGGER - osobny klawisz, którego Fortnite nie używa (np. F6). Naciśnięcie go uruchamia całą sekwencję raz.\n"
+				+ "2. EDIT BIND - Twój klawisz Edit w grze, który otwiera siatkę edycji (aplikacja startuje z Q; domyślny w Fortnite to G - ustaw ten, którego używasz).\n"
+				+ "3. RESET BIND - Twój klawisz Reset Building Piece w grze (aplikacja startuje z Wheel Down).\n"
+				+ "4. EDIT → RESET DELAY (MS) - przerwa między naciśnięciem Edit i Reset. Domyślnie: 1 ms. Zwiększ (np. 20–50 ms), jeśli Reset działa, zanim otworzy się menu edycji.\n\n"
+				+ "START\nNaciśnij START MACRO, potem naciśnij raz TRIGGER, patrząc na budowlę, którą chcesz zresetować.\n\n"
+				+ "WSKAZÓWKA\nWszystkie trzy bindy są wymagane. Bindy zapisują się automatycznie; SAVE BINDS zapisze ponownie. Ten moduł wymaga odpowiedniej roli Discord.",
+			_ => "Otwórz stronę makra i kliknij ⓘ, aby zobaczyć instrukcję."
+		};
 	}
 
 	private void CustomizeAppearance()
@@ -4338,7 +4755,7 @@ internal sealed class MainForm : Form
 				{
 					AutoSize = true,
 					Location = new Point(2, 0),
-					Text = "SZENDO   /   PERFORMANCE SUITE",
+					Text = string.Equals(title, "Tweaks", StringComparison.OrdinalIgnoreCase) ? "SZENDO TWEAKS" : "SZENDO MACRO",
 					ForeColor = Palette.Teal,
 					Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold),
 					BackColor = Color.Transparent
@@ -4350,15 +4767,6 @@ internal sealed class MainForm : Form
 					Text = title,
 					ForeColor = Palette.White,
 					Font = new Font(Palette.FontFamily, 26f, FontStyle.Bold),
-					BackColor = Color.Transparent
-				},
-				(Control?)new Label
-				{
-					AutoSize = true,
-					Location = new Point(2, 61),
-					Text = subtitle,
-					ForeColor = Palette.Muted,
-					Font = new Font(Palette.FontFamily, 9.5f),
 					BackColor = Color.Transparent
 				},
 				(Control?)new Label
@@ -4454,13 +4862,13 @@ internal sealed class MainForm : Form
 		{
 			return mode switch
 			{
-				MacroMode.Drag => "Bind-Hilfe: Trigger gedrückt halten und Aktions-Bind im Spiel festlegen.",
+				MacroMode.Drag => "Bind-Hilfe: Trigger gedrückt halten und Select-Edit-Bind im Spiel festlegen.",
 				MacroMode.Pickup => "Bind-Hilfe: Trigger und Aufheben/Interagieren festlegen; Verzögerung anpassen.",
 				MacroMode.PickaxeEdit => "Bind-Hilfe: Edit-Trigger und Spitzhacken-Taste festlegen.",
 				MacroMode.ShotgunEdit => "Bind-Hilfe: Edit-Trigger und Waffen-/Schrotflinten-Taste festlegen.",
 				MacroMode.SprintEdit => "Bind-Hilfe: Edit-Trigger und Sprint-Taste festlegen.",
 				MacroMode.AutoPlace => "Bind-Hilfe: Wall, Floor, Stairs, Roof und Place einzeln binden.",
-				MacroMode.DoubleEdit => "Bind-Hilfe: Trigger, Taste 1 und Taste 2 in dieser Reihenfolge festlegen.",
+				MacroMode.DoubleEdit => "Bind-Hilfe: Trigger, EDIT BIND (Edit-Taste) und SELECT BIND (Auswahl/Bestätigen) festlegen. Klicken für die Anleitung.",
 				MacroMode.ResetBuilding => "Bind-Hilfe: Trigger, Edit, Reset und die Sequenz-Verzögerung festlegen.",
 				_ => "Öffne die Anleitung, um die Binds einzurichten."
 			};
@@ -4469,26 +4877,26 @@ internal sealed class MainForm : Form
 		{
 			return mode switch
 			{
-				MacroMode.Drag => "Pomoc bindów: przytrzymaj Trigger i ustaw Action Bind w grze.",
+				MacroMode.Drag => "Pomoc bindów: przytrzymaj Trigger i ustaw Select Edit Bind w grze.",
 				MacroMode.Pickup => "Pomoc bindów: ustaw Trigger i klawisz podnoszenia; zmień opóźnienie.",
 				MacroMode.PickaxeEdit => "Pomoc bindów: ustaw Trigger edycji i klawisz kilofa.",
 				MacroMode.ShotgunEdit => "Pomoc bindów: ustaw Trigger edycji i klawisz broni/strzelby.",
 				MacroMode.SprintEdit => "Pomoc bindów: ustaw Trigger edycji i klawisz sprintu.",
 				MacroMode.AutoPlace => "Pomoc bindów: ustaw osobno Wall, Floor, Stairs, Roof i Place.",
-				MacroMode.DoubleEdit => "Pomoc bindów: ustaw Trigger, Key 1 i Key 2 w tej kolejności.",
+				MacroMode.DoubleEdit => "Pomoc bindów: ustaw Trigger, EDIT BIND (klawisz Edit) i SELECT BIND (wybór/zatwierdzenie). Kliknij, aby otworzyć instrukcję.",
 				MacroMode.ResetBuilding => "Pomoc bindów: ustaw Trigger, Edit, Reset i opóźnienie sekwencji.",
 				_ => "Otwórz instrukcję, aby skonfigurować bindy."
 			};
 		}
 		return mode switch
 		{
-			MacroMode.Drag => "Bind guide: set a trigger to hold, then the action bind to hold in-game.",
+			MacroMode.Drag => "Bind guide: set a trigger to hold, then the Select Edit bind to hold in-game.",
 			MacroMode.Pickup => "Bind guide: set the held trigger and the pickup/interact output; adjust delay.",
 			MacroMode.PickaxeEdit => "Bind guide: set the edit trigger and the pickaxe output.",
 			MacroMode.ShotgunEdit => "Bind guide: set the edit trigger and the shotgun/weapon output.",
 			MacroMode.SprintEdit => "Bind guide: set the edit trigger and the sprint output.",
 			MacroMode.AutoPlace => "Bind guide: set Wall, Floor, Stairs, Roof and Place binds.",
-			MacroMode.DoubleEdit => "Bind guide: set the hold trigger, Key 1 and Key 2 in order.",
+			MacroMode.DoubleEdit => "Bind guide: set TRIGGER, EDIT BIND (your in-game Edit key) and SELECT BIND (select/confirm). Click for the full guide.",
 			MacroMode.ResetBuilding => "Bind guide: set a trigger, Edit, Reset and the sequence delay.",
 			_ => "Open the Quick Guide to learn how to set binds."
 		};
@@ -4780,14 +5188,14 @@ internal sealed class MainForm : Form
 	private void SetBuildingKey(int index, TriggerBind trigger)
 	{
 		_buildingKeys[index] = trigger;
-		_buildingButtons[index].Text = trigger.DisplayName;
+		SetButtonText(_buildingButtons[index], trigger.DisplayName);
 		SaveSettings();
 	}
 
 	private void ClearBuildingKey(int index)
 	{
 		_buildingKeys[index] = null;
-		_buildingButtons[index].Text = "SET BIND";
+		SetButtonText(_buildingButtons[index], "SET BIND");
 		SaveSettings();
 	}
 
@@ -5267,15 +5675,15 @@ internal sealed class MainForm : Form
 					_selectedModes.Add((MacroMode)num);
 				}
 			}
-			int fallback = Math.Clamp(settings.DelayMs, 0, 1000);
+			int fallback = ReadDelay(settings.DelayMs, DefaultMacroDelayMs);
 			_modeDelays[MacroMode.Drag] = ReadDelay(settings.DragDelayMs, fallback);
-			_modeDelays[MacroMode.Pickup] = ReadDelay(settings.PickupDelayMs, 0);
+			_modeDelays[MacroMode.Pickup] = ReadDelay(settings.PickupDelayMs, DefaultMacroDelayMs);
 			_modeDelays[MacroMode.PickaxeEdit] = ReadDelay(settings.PickaxeDelayMs, fallback);
 			_modeDelays[MacroMode.ShotgunEdit] = ReadDelay(settings.ShotgunDelayMs, fallback);
 			_modeDelays[MacroMode.SprintEdit] = ReadDelay(settings.SprintDelayMs, fallback);
 			_modeDelays[MacroMode.AutoPlace] = ReadDelay(settings.AutoPlaceDelayMs, fallback);
-			_modeDelays[MacroMode.DoubleEdit] = ReadDelay(settings.DoubleEditDelayMs, 0);
-			_modeDelays[MacroMode.ResetBuilding] = ReadDelay(settings.ResetBuildingDelayMs, 40);
+			_modeDelays[MacroMode.DoubleEdit] = ReadDelay(settings.DoubleEditDelayMs, DefaultMacroDelayMs);
+			_modeDelays[MacroMode.ResetBuilding] = ReadDelay(settings.ResetBuildingDelayMs, DefaultMacroDelayMs);
 			_dragTrigger = ReadConfiguredTrigger(settings.DragTriggerKind, settings.DragTrigger, settings.DragTriggerGamepadButton, settings.DragTriggerGamepadIndex, TriggerBind.Keyboard(Keys.Q));
 			_dragAction = ReadOutputBind(settings.DragActionKind, settings.DragAction, new OutputBind(OutputKind.Keyboard, Keys.D9));
 			_pickupTrigger = ReadConfiguredOptionalTrigger(settings.PickupTriggerKind, settings.PickupTrigger, settings.PickupTriggerGamepadButton, settings.PickupTriggerGamepadIndex);
@@ -5328,7 +5736,7 @@ internal sealed class MainForm : Form
 			{
 				if (_buildingButtons[k] != null)
 				{
-					_buildingButtons[k].Text = _buildingKeys[k]?.DisplayName ?? "SET BIND";
+					SetButtonText(_buildingButtons[k], _buildingKeys[k]?.DisplayName ?? "SET BIND");
 				}
 			}
 			foreach (KeyValuePair<MacroMode, NumericUpDown> delayInput in _delayInputs)
@@ -5861,6 +6269,28 @@ internal sealed class MainForm : Form
 		if (button != null)
 		{
 			button.Text = text;
+			// Long bind names (gamepad buttons, WHEEL DOWN ...) must stay readable
+			// inside the fixed-width bind button, so fit the font to the label.
+			float fontSize = 9.5f;
+			if (text.Length > 8)
+			{
+				fontSize = 7.5f;
+				int available = Math.Max(40, button.ClientSize.Width - 12);
+				while (fontSize > 5.5f)
+				{
+					bool fits;
+					using (Font probe = new Font(Palette.FontFamily, fontSize, FontStyle.Bold))
+					{
+						fits = TextRenderer.MeasureText(text, probe).Width <= available;
+					}
+					if (fits)
+					{
+						break;
+					}
+					fontSize -= 0.5f;
+				}
+			}
+			button.Font = new Font(Palette.FontFamily, fontSize, FontStyle.Bold);
 			button.Invalidate();
 		}
 	}
@@ -6565,6 +6995,22 @@ internal sealed class MainForm : Form
 				macroRuntimeState2.PendingTrigger = null;
 					macroRuntimeState2.DoubleEditPhase = DoubleEditStage.Idle;
 				break;
+			case MacroMode.AutoPlace:
+				// A quick tap shorter than the reaction delay still sends one Place
+				// when the delay finishes. Once the held repeat is running, releasing
+				// the building key stops the repeat immediately.
+				if (macroRuntimeState2.RepeatTimer.Enabled || macroRuntimeState2.PulseTimer.Enabled || macroRuntimeState2.HeldOutput.HasValue)
+				{
+					macroRuntimeState2.RepeatTimer.Stop();
+					macroRuntimeState2.PulseTimer.Stop();
+					if (macroRuntimeState2.HeldOutput.HasValue)
+					{
+						SendOutput(macroRuntimeState2.HeldOutput.Value, keyDown: false);
+						macroRuntimeState2.HeldOutput = null;
+					}
+					macroRuntimeState2.PendingTrigger = null;
+				}
+				break;
 			case MacroMode.PickaxeEdit:
 			case MacroMode.ShotgunEdit:
 			case MacroMode.SprintEdit:
@@ -6624,6 +7070,43 @@ internal sealed class MainForm : Form
 			MacroMode.SprintEdit => _sprintAction, 
 			_ => OutputBind.Keyboard(Keys.None), 
 		};
+	}
+
+	private void RunTimerTickSafely(MacroMode mode, string timerName, Action tick)
+	{
+		try
+		{
+			tick();
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			// A faulty timer tick must stop only its macro, never crash the app.
+			Program.RecordRecoverableException(exception, "Macro timer (" + timerName + ", " + ModeTitle(mode) + ")");
+			try
+			{
+				StopMode(mode);
+			}
+			catch (Exception exception2) when (exception2 is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception2, "Stopping macro after timer error");
+			}
+		}
+	}
+
+	private bool IsTriggerHeld(TriggerBind bind)
+	{
+		if (!_heldInputs.Contains(bind))
+		{
+			return false;
+		}
+		if (bind.Kind == TriggerKind.Keyboard && bind.Key != Keys.None && (Native.GetAsyncKeyState((int)bind.Key) & 0x8000) == 0)
+		{
+			// The release event can be lost when the game or hook swallows it.
+			// Drop the stale press so hold-to-repeat cannot run forever.
+			_heldInputs.Remove(bind);
+			return false;
+		}
+		return true;
 	}
 
 	private void DelayTimerTick(MacroMode mode)
@@ -6710,8 +7193,10 @@ internal sealed class MainForm : Form
 			}
 			break;
 		case MacroMode.AutoPlace:
+			// First Place after the building key goes down. PendingTrigger stays set
+			// while the key is held so the pulse tick can chain another Place.
+			macroRuntimeState.PulseTimer.Interval = 18;
 			PulseOutput(mode, _placeBind);
-			macroRuntimeState.PendingTrigger = null;
 			break;
 		case MacroMode.AboutUs:
 		case MacroMode.Settings:
@@ -6829,6 +7314,19 @@ internal sealed class MainForm : Form
 				macroRuntimeState.PendingTrigger = null;
 			}
 			break;
+		case MacroMode.AutoPlace:
+			if (_activeModes.Contains(mode) && macroRuntimeState.PendingTrigger.HasValue && IsTriggerHeld(macroRuntimeState.PendingTrigger.Value))
+			{
+				// Building key is still held: keep placing until it is released.
+				macroRuntimeState.RepeatTimer.Interval = Math.Max(AutoPlaceMinimumRepeatDelayMs, _modeDelays[MacroMode.AutoPlace] - 18);
+				macroRuntimeState.RepeatTimer.Start();
+			}
+			else
+			{
+				macroRuntimeState.RepeatTimer.Stop();
+				macroRuntimeState.PendingTrigger = null;
+			}
+			break;
 		case MacroMode.DoubleEdit:
 			CompleteDoubleEditPulse(macroRuntimeState);
 			break;
@@ -6853,6 +7351,21 @@ internal sealed class MainForm : Form
 				macroRuntimeState2.RepeatTimer.Stop();
 				macroRuntimeState2.DoubleEditPhase = DoubleEditStage.Idle;
 				StartDoubleEditPulse(macroRuntimeState2, _doubleEditKey1, DoubleEditStage.Key1Pulse);
+			}
+			break;
+		}
+		case MacroMode.AutoPlace:
+		{
+			MacroRuntimeState macroRuntimeState = _runtime[mode];
+			macroRuntimeState.RepeatTimer.Stop();
+			if (_activeModes.Contains(mode) && macroRuntimeState.PendingTrigger.HasValue && IsTriggerHeld(macroRuntimeState.PendingTrigger.Value))
+			{
+				macroRuntimeState.PulseTimer.Interval = 18;
+				PulseOutput(mode, _placeBind);
+			}
+			else
+			{
+				macroRuntimeState.PendingTrigger = null;
 			}
 			break;
 		}

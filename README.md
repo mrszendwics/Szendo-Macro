@@ -2,7 +2,7 @@
 
 ## Release builds
 
-- [PC setup v2](./releases/Szendo%20Macro%20Setup%20v2.exe)
+- [PC setup v2.1](./releases/Szendo%20Macro%20Setup%20v2.1.exe)
 
 Transparent source release for the Szendo Macro Windows desktop application.
 

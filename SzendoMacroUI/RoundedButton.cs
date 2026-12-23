@@ -215,7 +215,13 @@ internal sealed class RoundedButton : Button
 
 	protected override void OnPaintBackground(PaintEventArgs e)
 	{
-		base.OnPaintBackground(e);
+		// The rounded control region clips the corners and OnPaint fills the whole
+		// surface, so painting the background here only wastes time. Keeping this
+		// empty makes lists of buttons (e.g. the Tweaks page) scroll smoothly.
+		if (base.Region == null)
+		{
+			base.OnPaintBackground(e);
+		}
 	}
 
 	protected override void Dispose(bool disposing)

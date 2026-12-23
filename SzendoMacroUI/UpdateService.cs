@@ -324,24 +324,79 @@ internal static class UpdateService
 	/// </summary>
 	public static void CleanupDownloadedInstallers()
 	{
-		try
+		CleanupDownloadedInstallers(secureWipe: false, retryAttempts: 1);
+	}
+
+	/// <summary>
+	/// Permanently removes leftover updater setup files. With <paramref name="secureWipe"/>
+	/// the file contents are overwritten with zeros before unlinking so the ~309 MB setup
+	/// is really gone, and <paramref name="retryAttempts"/> lets the cleanup win the race
+	/// against a setup executable that is still shutting down.
+	/// </summary>
+	public static void CleanupDownloadedInstallers(bool secureWipe, int retryAttempts = 1)
+	{
+		retryAttempts = Math.Clamp(retryAttempts, 1, 30);
+		for (int attempt = 1; attempt <= retryAttempts; attempt++)
 		{
-			string tempDirectory = Path.GetTempPath();
-			foreach (string file in Directory.EnumerateFiles(tempDirectory, UpdateFilePrefix + "*"))
+			bool allRemoved = true;
+			try
 			{
-				try
+				string tempDirectory = Path.GetTempPath();
+				foreach (string file in Directory.EnumerateFiles(tempDirectory, UpdateFilePrefix + "*"))
 				{
-					File.Delete(file);
-				}
-				catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
-				{
-					// The setup that launched this app may still be shutting down; its own
-					// self-delete or the next startup removes the file.
+					if (!TryWipeAndDelete(file, secureWipe))
+					{
+						allRemoved = false;
+					}
 				}
 			}
+			catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+			{
+				allRemoved = false;
+			}
+
+			if (allRemoved || attempt == retryAttempts)
+			{
+				return;
+			}
+			// The setup that launched this app may still be exiting; wait and retry.
+			Thread.Sleep(500);
+		}
+	}
+
+	private static bool TryWipeAndDelete(string path, bool secureWipe)
+	{
+		try
+		{
+			if (!File.Exists(path))
+			{
+				return true;
+			}
+			if (secureWipe)
+			{
+				// Overwrite the whole setup with zeros before deleting so the 309 MB
+				// file cannot be recovered from free space afterwards.
+				using (FileStream stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.None, 1024 * 1024))
+				{
+					byte[] zeros = new byte[1024 * 1024];
+					long remaining = stream.Length;
+					while (remaining > 0)
+					{
+						int chunk = (int)Math.Min(zeros.Length, remaining);
+						stream.Write(zeros, 0, chunk);
+						remaining -= chunk;
+					}
+					stream.Flush(flushToDisk: true);
+				}
+			}
+			File.Delete(path);
+			return true;
 		}
 		catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Security.SecurityException)
 		{
+			// Locked by a still-running setup or blocked by policy; the caller retries
+			// or the next startup removes it.
+			return false;
 		}
 	}
 

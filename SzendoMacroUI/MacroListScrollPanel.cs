@@ -6,11 +6,13 @@ using System.Windows.Forms;
 
 namespace SzendoMacroUI;
 
-internal sealed class MacroListScrollPanel : Panel
+internal sealed class MacroListScrollPanel : Panel, IMessageFilter
 {
 	private const int ScrollbarWidth = 12;
 
 	private const int ScrollStep = 56;
+
+	private const int WmMouseWheel = 0x020A;
 
 	private readonly Dictionary<Control, int> _itemTopPositions = new Dictionary<Control, int>();
 
@@ -98,10 +100,45 @@ internal sealed class MacroListScrollPanel : Panel
 		UpdateScrollPosition();
 	}
 
+	protected override void OnHandleCreated(EventArgs e)
+	{
+		base.OnHandleCreated(e);
+		// WinForms sends mouse-wheel messages to the focused control, so after
+		// clicking a nav/filter button the list did not scroll until the user
+		// first clicked inside it. The message filter routes the wheel to the
+		// list under the cursor, no matter which control currently has focus.
+		Application.AddMessageFilter(this);
+	}
+
+	protected override void OnHandleDestroyed(EventArgs e)
+	{
+		Application.RemoveMessageFilter(this);
+		base.OnHandleDestroyed(e);
+	}
+
+	public bool PreFilterMessage(ref Message m)
+	{
+		if (m.Msg != WmMouseWheel || !Visible || !HasOverflow || !IsHandleCreated)
+		{
+			return false;
+		}
+		if (!RectangleToScreen(ClientRectangle).Contains(Cursor.Position))
+		{
+			return false;
+		}
+		int delta = (short)((long)m.WParam >> 16);
+		if (delta == 0)
+		{
+			return false;
+		}
+		ScrollBy(-(delta / 120) * ScrollStep);
+		return true;
+	}
+
 	protected override void OnMouseWheel(MouseEventArgs e)
 	{
 		base.OnMouseWheel(e);
-		ScrollBy(-(e.Delta / 120) * 56);
+		ScrollBy(-(e.Delta / 120) * ScrollStep);
 	}
 
 	protected override void OnMouseDown(MouseEventArgs e)
@@ -238,7 +275,7 @@ internal sealed class MacroListScrollPanel : Panel
 
 	private void HandleMouseWheel(object? sender, MouseEventArgs e)
 	{
-		ScrollBy(-(e.Delta / 120) * 56);
+		ScrollBy(-(e.Delta / 120) * ScrollStep);
 	}
 
 	private void ScrollBy(int amount)
@@ -253,16 +290,44 @@ internal sealed class MacroListScrollPanel : Panel
 		{
 			return;
 		}
+		int previousOffset = _scrollOffset;
 		_scrollOffset = num;
-		foreach (KeyValuePair<Control, int> itemTopPosition in _itemTopPositions)
+		if (base.IsHandleCreated)
 		{
-			if (itemTopPosition.Key.IsDisposed)
-			{
-				continue;
-			}
-			itemTopPosition.Key.Top = itemTopPosition.Value - _scrollOffset;
+			// Let Windows scroll the child cards natively. Moving each control
+			// through WinForms forced a full repaint of every visible card on
+			// each wheel tick, which is what made long lists (the Tweaks tab)
+			// crawl. ScrollWindowEx keeps the child windows' pixels and only
+			// invalidates the exposed strips.
+			int delta = num - previousOffset;
+			Native.ScrollWindowEx(base.Handle, 0, -delta, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, 0x0001u | 0x0002u);
+			// The panel itself only draws the scrollbar; repaint it fully while
+			// WS_CLIPCHILDREN keeps the moved cards untouched.
+			base.Invalidate();
+			base.Update();
 		}
-		Invalidate();
+		else
+		{
+			foreach (KeyValuePair<Control, int> itemTopPosition in _itemTopPositions)
+			{
+				if (!itemTopPosition.Key.IsDisposed)
+				{
+					itemTopPosition.Key.Location = new Point(itemTopPosition.Key.Left, itemTopPosition.Value - _scrollOffset);
+				}
+			}
+			Invalidate();
+		}
+	}
+
+	protected override CreateParams CreateParams
+	{
+		get
+		{
+			CreateParams createParams = base.CreateParams;
+			// Clip children while painting the scroll surface and scrollbar.
+			createParams.Style |= 0x02000000;
+			return createParams;
+		}
 	}
 
 	private void UpdateScrollPosition()

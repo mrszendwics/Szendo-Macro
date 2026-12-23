@@ -55,8 +55,20 @@ internal static class Program
 		try
 		{
 			// A previous auto-update downloads a ~309 MB setup into temp. Once the new
-			// version is running, remove that setup file so it does not stay on disk.
-			UpdateService.CleanupDownloadedInstallers();
+			// version is running, permanently wipe that setup so it does not stay on
+			// disk. Runs in the background so the big overwrite cannot delay startup,
+			// and retries briefly in case the installer is still exiting.
+			_ = Task.Run(delegate
+			{
+				try
+				{
+					UpdateService.CleanupDownloadedInstallers(secureWipe: true, retryAttempts: 12);
+				}
+				catch (Exception exception)
+				{
+					RecordRecoverableException(exception, "Cleaning up downloaded update setup");
+				}
+			});
 		}
 		catch (Exception exception)
 		{
