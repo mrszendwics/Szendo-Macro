@@ -6904,6 +6904,26 @@ internal sealed class MainForm : Form
 
 	private void HandleInputChanged(TriggerBind bind, bool isDown)
 	{
+		// Low-level hooks can deliver a press/release while a timer is stopping or
+		// while the form is closing. Never let one malformed/racing event terminate
+		// the process; record it and leave the affected macro in a safe state.
+		try
+		{
+			HandleInputChangedCore(bind, isDown);
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, "Input event (" + bind.DisplayName + ")");
+			try { StopMacro(); }
+			catch (Exception stopException) when (stopException is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(stopException, "Emergency macro stop after input error");
+			}
+		}
+	}
+
+	private void HandleInputChangedCore(TriggerBind bind, bool isDown)
+	{
 		if (isDown)
 		{
 			if (!_heldInputs.Add(bind) || _isCapturingBind)
