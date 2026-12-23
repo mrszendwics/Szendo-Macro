@@ -123,7 +123,10 @@ internal static class PolicyConsent
 				Size = new Size(800, 26),
 				Text = "I have read and understand this notice, and I will use Szendo Macro responsibly.",
 				ForeColor = Color.FromArgb(239, 247, 241),
-				BackColor = Color.Transparent,
+				// WinForms CheckBox does not support transparent backgrounds on
+				// every Windows theme. Use the policy surface color instead so the
+				// first-run consent screen cannot crash during construction.
+				BackColor = Color.FromArgb(5, 8, 6),
 				AutoSize = false
 			};
 			_acknowledge.CheckedChanged += delegate { if (_agree != null) _agree.Enabled = _acknowledge.Checked; };
