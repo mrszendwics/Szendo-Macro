@@ -728,6 +728,7 @@ internal sealed class MainForm : Form
 		base.FormClosing += HandleFormClosing;
 		base.Shown += delegate
 		{
+			DiscordMembershipGate.UiSynchronizationContext = System.Threading.SynchronizationContext.Current;
 			try
 			{
 				EnsureKeyboardHook();
@@ -765,6 +766,37 @@ internal sealed class MainForm : Form
 		};
 		base.FormClosed += delegate
 		{
+			DiscordMembershipGate.UiSynchronizationContext = null;
+			try
+			{
+				StopMacro();
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Stopping macros while closing");
+			}
+			try
+			{
+				StopWheelReleaseTimers();
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Disposing wheel release timers");
+			}
+			foreach (MacroRuntimeState runtimeState in _runtime.Values)
+			{
+				try
+				{
+					StopRuntimeTimers(runtimeState);
+					runtimeState.DelayTimer.Dispose();
+					runtimeState.PulseTimer.Dispose();
+					runtimeState.RepeatTimer.Dispose();
+				}
+				catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+				{
+					Program.RecordRecoverableException(exception, "Disposing macro runtime timers");
+				}
+			}
 			_membershipCheckTimer.Stop();
 			_membershipCheckTimer.Dispose();
 			_telemetryTimer?.Stop();
@@ -6626,46 +6658,101 @@ internal sealed class MainForm : Form
 
 	private void OnGamepadMonitorFailure(Exception exception)
 	{
-		Program.RecordRecoverableException(exception, "Controller input polling");
+		if (IsDisposed || Disposing)
+		{
+			return;
+		}
 		if (InvokeRequired)
 		{
 			RunOnUiThread(() => OnGamepadMonitorFailure(exception));
 			return;
 		}
-		MessageBox.Show(this, "Controller input stopped.\n\n" + exception.Message, "Controller input failed", MessageBoxButtons.OK, MessageBoxIcon.Hand);
-		StopMacro();
+		try
+		{
+			Program.RecordRecoverableException(exception, "Controller input polling");
+			StopMacro();
+			ReleaseGamepadMonitor();
+			SetStatus();
+			_trayIcon?.ShowBalloonTip(3200, "Szendo Macro", "Controller input stopped safely. Keyboard and mouse macros remain available. Details are saved in crash-reports.", ToolTipIcon.Warning);
+		}
+		catch (Exception failureHandlingException) when (failureHandlingException is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(failureHandlingException, "Handling controller input failure");
+		}
 	}
 
 	private void OnKeyboardHookFailure(Exception exception)
 	{
-		if (IsDisposed || Disposing || !IsHandleCreated)
+		if (IsDisposed || Disposing)
 		{
 			return;
 		}
-
+		if (InvokeRequired)
+		{
+			RunOnUiThread(() => OnKeyboardHookFailure(exception));
+			return;
+		}
 		try
 		{
-			BeginInvoke(new Action(() =>
-			{
-				if (IsDisposed || Disposing)
-				{
-					return;
-				}
-				Program.RecordRecoverableException(exception, "Keyboard/mouse input hook");
-				StopMacro();
-				ReleaseKeyboardHook();
-				SetStatus();
-				_trayIcon?.ShowBalloonTip(3200, "Szendo Macro", "Input listener stopped safely. Details are saved in crash-reports.", ToolTipIcon.Warning);
-			}));
+			Program.RecordRecoverableException(exception, "Keyboard/mouse input hook");
+			StopMacro();
+			ReleaseKeyboardHook();
+			SetStatus();
+			_trayIcon?.ShowBalloonTip(3200, "Szendo Macro", "Input listener stopped safely. Details are saved in crash-reports.", ToolTipIcon.Warning);
 		}
-		catch (InvalidOperationException)
+		catch (Exception failureHandlingException) when (failureHandlingException is not OutOfMemoryException and not StackOverflowException)
 		{
-			// Closing the form can invalidate a queued notification.
+			Program.RecordRecoverableException(failureHandlingException, "Handling keyboard/mouse hook failure");
+		}
+	}
+
+	private static bool IsMacroMode(MacroMode mode)
+	{
+		return mode switch
+		{
+			MacroMode.Drag or MacroMode.Pickup or MacroMode.PickaxeEdit or MacroMode.ShotgunEdit or MacroMode.SprintEdit or MacroMode.AutoPlace or MacroMode.DoubleEdit or MacroMode.ResetBuilding => true, 
+			_ => false, 
+		};
+	}
+
+	private int ModeDelay(MacroMode mode)
+	{
+		return _modeDelays.TryGetValue(mode, out int delay) ? Math.Clamp(delay, 0, 1000) : DefaultMacroDelayMs;
+	}
+
+	private static void StopRuntimeTimers(MacroRuntimeState state)
+	{
+		try { state.DelayTimer.Stop(); } catch (ObjectDisposedException) { }
+		try { state.PulseTimer.Stop(); } catch (ObjectDisposedException) { }
+		try { state.RepeatTimer.Stop(); } catch (ObjectDisposedException) { }
+	}
+
+	private static void ReleaseHeldOutput(MacroRuntimeState state)
+	{
+		OutputBind? heldOutput = state.HeldOutput;
+		// Clear the latch first so a failing SendInput can never leave the key
+		// stuck down or make the engine retry the release forever.
+		state.HeldOutput = null;
+		if (!heldOutput.HasValue)
+		{
+			return;
+		}
+		try
+		{
+			SendOutput(heldOutput.Value, keyDown: false);
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, "Releasing macro output (" + heldOutput.Value.DisplayName + ")");
 		}
 	}
 
 	private void StartMode(MacroMode mode)
 	{
+		if (!IsMacroMode(mode) || _activeModes.Contains(mode))
+		{
+			return;
+		}
 		if (!AppBuild.IsDeveloperBuild && !DiscordMembershipGate.IsMember)
 		{
 			return;
@@ -6680,12 +6767,26 @@ internal sealed class MainForm : Form
 			ShowRankRequired();
 			return;
 		}
-		_runtime[mode].Reset();
+		ResetMode(mode);
 		_activeModes.Add(mode);
 		_isActive = true;
 		_activeMode = _activeModes.FirstOrDefault();
-		SetStatus();
-		ShowMacroActiveToast();
+		try
+		{
+			SetStatus();
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, "Updating UI after starting " + ModeTitle(mode));
+		}
+		try
+		{
+			ShowMacroActiveToast();
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, "Showing active macro overlay");
+		}
 	}
 
 	private void ShowMacroActiveToast()
@@ -6728,60 +6829,143 @@ internal sealed class MainForm : Form
 
 	private void StopMacro()
 	{
-		StopWheelReleaseTimers();
-		foreach (MacroMode item in _activeModes.ToList())
+		try
 		{
-			ResetMode(item);
+			StopWheelReleaseTimers();
 		}
-		_activeModes.Clear();
-		_isActive = false;
-		_activeMode = null;
-		_heldInputs.Clear();
-		ReleaseGamepadMonitor();
-		SetStatus();
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, "Stopping wheel release timers");
+		}
+		try
+		{
+			foreach (MacroMode item in _activeModes.ToList())
+			{
+				try
+				{
+					ResetMode(item);
+				}
+				catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+				{
+					Program.RecordRecoverableException(exception, "Resetting macro " + ModeTitle(item));
+				}
+			}
+		}
+		finally
+		{
+			// Every runtime is reset even if one of them failed above, so no
+			// timer, latched trigger or held key can survive a stop.
+			foreach (MacroRuntimeState state in _runtime.Values)
+			{
+				try
+				{
+					ResetMode(state.Mode);
+				}
+				catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+				{
+					Program.RecordRecoverableException(exception, "Resetting runtime " + ModeTitle(state.Mode));
+				}
+			}
+			_activeModes.Clear();
+			_isActive = false;
+			_activeMode = null;
+			_heldInputs.Clear();
+			try
+			{
+				ReleaseGamepadMonitor();
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Releasing controller listener");
+			}
+			try
+			{
+				SetStatus();
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Updating UI after stopping macros");
+			}
+		}
 	}
 
 	private void StopMode(MacroMode mode)
 	{
-		if (_activeModes.Contains(mode))
+		try
 		{
 			ResetMode(mode);
-			_activeModes.Remove(mode);
-			_isActive = _activeModes.Count > 0;
-			_activeMode = (_isActive ? new MacroMode?(_activeModes.First()) : ((MacroMode?)null));
-			if (!_isActive)
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, "Resetting macro " + ModeTitle(mode));
+		}
+		_activeModes.Remove(mode);
+		_isActive = _activeModes.Count > 0;
+		_activeMode = (_isActive ? new MacroMode?(_activeModes.First()) : ((MacroMode?)null));
+		if (!_isActive)
+		{
+			try
 			{
 				StopWheelReleaseTimers();
-				_heldInputs.Clear();
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Stopping wheel release timers");
+			}
+			_heldInputs.Clear();
+			try
+			{
 				ReleaseGamepadMonitor();
 			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Releasing controller listener");
+			}
+		}
+		try
+		{
 			SetStatus();
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, "Updating UI after stopping " + ModeTitle(mode));
 		}
 	}
 
 	private void ResetMode(MacroMode mode)
 	{
-		MacroRuntimeState macroRuntimeState = _runtime[mode];
-		macroRuntimeState.DelayTimer.Stop();
-		macroRuntimeState.PulseTimer.Stop();
-		macroRuntimeState.RepeatTimer.Stop();
-		if (macroRuntimeState.HeldOutput.HasValue)
+		if (!_runtime.TryGetValue(mode, out MacroRuntimeState? macroRuntimeState) || macroRuntimeState == null)
 		{
-			SendOutput(macroRuntimeState.HeldOutput.Value, keyDown: false);
+			return;
+		}
+		try
+		{
+			StopRuntimeTimers(macroRuntimeState);
+			ReleaseHeldOutput(macroRuntimeState);
+		}
+		finally
+		{
+			macroRuntimeState.PendingTrigger = null;
+			macroRuntimeState.EditReady = false;
+			macroRuntimeState.EditReleased = false;
+			macroRuntimeState.DoubleEditPhase = DoubleEditStage.Idle;
+			macroRuntimeState.ResetStage = ResetBuildingStage.None;
 			macroRuntimeState.HeldOutput = null;
 		}
-		macroRuntimeState.PendingTrigger = null;
-		macroRuntimeState.EditReady = false;
-		macroRuntimeState.EditReleased = false;
-		macroRuntimeState.DoubleEditPhase = DoubleEditStage.Idle;
-		macroRuntimeState.ResetStage = ResetBuildingStage.None;
 	}
 
 	private void OnGlobalInputChanged(TriggerBind bind, bool isDown)
 	{
 		RunOnUiThread(() =>
 		{
-			UpdateDashboardInputIndicator(bind, isDown);
+			try
+			{
+				UpdateDashboardInputIndicator(bind, isDown);
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Dashboard input indicator");
+			}
 			HandleGlobalInputChanged(bind, isDown);
 		});
 	}
@@ -6797,16 +6981,23 @@ internal sealed class MainForm : Form
 		}
 		int num = (from mode in _activeModes
 			where IsTriggerForMode(mode, bind)
-			select _modeDelays[mode]).DefaultIfEmpty(0).Max();
-		if (!_wheelReleaseTimers.TryGetValue(bind, out Timer timer))
+			select ModeDelay(mode)).DefaultIfEmpty(0).Max();
+		if (!_wheelReleaseTimers.TryGetValue(bind, out Timer? timer) || timer == null)
 		{
 			timer = new Timer();
 			timer.Tick += delegate
 			{
-				timer.Stop();
-				_wheelReleaseTimers.Remove(bind);
-				timer.Dispose();
-				HandleInputChanged(bind, isDown: false);
+				try
+				{
+					timer.Stop();
+					_wheelReleaseTimers.Remove(bind);
+					timer.Dispose();
+					HandleInputChanged(bind, isDown: false);
+				}
+				catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+				{
+					Program.RecordRecoverableException(exception, "Wheel release timer");
+				}
 			};
 			_wheelReleaseTimers[bind] = timer;
 		}
@@ -6829,7 +7020,14 @@ internal sealed class MainForm : Form
 	{
 		RunOnUiThread(() =>
 		{
-			UpdateDashboardInputIndicator(bind, isDown);
+			try
+			{
+				UpdateDashboardInputIndicator(bind, isDown);
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Dashboard input indicator");
+			}
 			HandleInputChanged(bind, isDown);
 		});
 	}
@@ -6879,8 +7077,15 @@ internal sealed class MainForm : Form
 			timer = new Timer { Interval = 140 };
 			timer.Tick += delegate
 			{
-				timer.Stop();
-				if (!_dashboardMouseButtonsDown.Contains(mouseButton)) SetDashboardKeycapState(keycap, isDown: false);
+				try
+				{
+					timer.Stop();
+					if (!_dashboardMouseButtonsDown.Contains(mouseButton)) SetDashboardKeycapState(keycap, isDown: false);
+				}
+				catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+				{
+					Program.RecordRecoverableException(exception, "Dashboard mouse indicator");
+				}
 			};
 			_dashboardMouseReleaseTimers[mouseButton] = timer;
 		}
@@ -6902,22 +7107,26 @@ internal sealed class MainForm : Form
 
 	private void RunOnUiThread(Action action)
 	{
-		if (IsDisposed || Disposing || !IsHandleCreated)
-		{
-			return;
-		}
-		if (!InvokeRequired)
-		{
-			ExecuteUiCallbackSafely(action);
-			return;
-		}
 		try
 		{
+			if (IsDisposed || Disposing || !IsHandleCreated)
+			{
+				return;
+			}
+			if (!InvokeRequired)
+			{
+				ExecuteUiCallbackSafely(action);
+				return;
+			}
 			BeginInvoke(new Action(() => ExecuteUiCallbackSafely(action)));
 		}
-		catch (InvalidOperationException)
+		catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or InvalidAsynchronousStateException)
 		{
 			// The form can begin closing while an input event is being queued.
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, "Queueing input callback on UI thread");
 		}
 	}
 
@@ -6996,7 +7205,7 @@ internal sealed class MainForm : Form
 							}
 							else
 							{
-								macroRuntimeState.DelayTimer.Interval = Math.Max(1, _modeDelays[activeMode]);
+								macroRuntimeState.DelayTimer.Interval = Math.Max(1, ModeDelay(activeMode));
 								macroRuntimeState.DelayTimer.Start();
 							}
 						}
@@ -7028,24 +7237,16 @@ internal sealed class MainForm : Form
 					macroRuntimeState2.RepeatTimer.Stop();
 					macroRuntimeState2.PulseTimer.Stop();
 				}
-				if (macroRuntimeState2.HeldOutput.HasValue)
-				{
-					SendOutput(macroRuntimeState2.HeldOutput.Value, keyDown: false);
-					macroRuntimeState2.HeldOutput = null;
-				}
+				ReleaseHeldOutput(macroRuntimeState2);
 				macroRuntimeState2.PendingTrigger = null;
 				break;
 			case MacroMode.DoubleEdit:
 				macroRuntimeState2.DelayTimer.Stop();
 				macroRuntimeState2.RepeatTimer.Stop();
 				macroRuntimeState2.PulseTimer.Stop();
-				if (macroRuntimeState2.HeldOutput.HasValue)
-				{
-					SendOutput(macroRuntimeState2.HeldOutput.Value, keyDown: false);
-					macroRuntimeState2.HeldOutput = null;
-				}
+				ReleaseHeldOutput(macroRuntimeState2);
 				macroRuntimeState2.PendingTrigger = null;
-					macroRuntimeState2.DoubleEditPhase = DoubleEditStage.Idle;
+				macroRuntimeState2.DoubleEditPhase = DoubleEditStage.Idle;
 				break;
 			case MacroMode.AutoPlace:
 				// A quick tap shorter than the reaction delay still sends one Place
@@ -7055,11 +7256,7 @@ internal sealed class MainForm : Form
 				{
 					macroRuntimeState2.RepeatTimer.Stop();
 					macroRuntimeState2.PulseTimer.Stop();
-					if (macroRuntimeState2.HeldOutput.HasValue)
-					{
-						SendOutput(macroRuntimeState2.HeldOutput.Value, keyDown: false);
-						macroRuntimeState2.HeldOutput = null;
-					}
+					ReleaseHeldOutput(macroRuntimeState2);
 					macroRuntimeState2.PendingTrigger = null;
 				}
 				break;
@@ -7172,7 +7369,7 @@ internal sealed class MainForm : Form
 		switch (mode)
 		{
 		case MacroMode.Drag:
-			if (_heldInputs.Contains(macroRuntimeState.PendingTrigger.Value))
+			if (IsTriggerHeld(macroRuntimeState.PendingTrigger.Value))
 			{
 				OutputBind? outputBind = HoldOutput(mode);
 				if (outputBind.HasValue)
@@ -7186,7 +7383,7 @@ internal sealed class MainForm : Form
 			macroRuntimeState.PendingTrigger = null;
 			break;
 		case MacroMode.Pickup:
-			if (_heldInputs.Contains(macroRuntimeState.PendingTrigger.Value))
+			if (IsTriggerHeld(macroRuntimeState.PendingTrigger.Value))
 			{
 				OutputBind? outputBind = HoldOutput(mode);
 				if (outputBind.HasValue)
@@ -7202,7 +7399,7 @@ internal sealed class MainForm : Form
 			macroRuntimeState.PendingTrigger = null;
 			break;
 		case MacroMode.DoubleEdit:
-			if (!_heldInputs.Contains(macroRuntimeState.PendingTrigger.Value))
+			if (!IsTriggerHeld(macroRuntimeState.PendingTrigger.Value))
 			{
 				macroRuntimeState.PendingTrigger = null;
 				macroRuntimeState.DoubleEditPhase = DoubleEditStage.Idle;
@@ -7259,33 +7456,25 @@ internal sealed class MainForm : Form
 	private void StartDoubleEditPulse(MacroRuntimeState state, OutputBind output, DoubleEditStage phase)
 	{
 		// Keep zero-delay taps back-to-back, but hold each input long enough for the game to register it.
-		if (!_activeModes.Contains(MacroMode.DoubleEdit) || !state.PendingTrigger.HasValue || !_heldInputs.Contains(state.PendingTrigger.Value))
+		if (!_activeModes.Contains(MacroMode.DoubleEdit) || !state.PendingTrigger.HasValue || !IsTriggerHeld(state.PendingTrigger.Value))
 		{
 			state.PendingTrigger = null;
 			state.DoubleEditPhase = DoubleEditStage.Idle;
 			return;
 		}
-		if (state.HeldOutput.HasValue)
-		{
-			SendOutput(state.HeldOutput.Value, keyDown: false);
-			state.HeldOutput = null;
-		}
+		ReleaseHeldOutput(state);
 		state.DoubleEditPhase = phase;
 		SendOutput(output, keyDown: true);
 		state.HeldOutput = output;
-		int delay = _modeDelays[MacroMode.DoubleEdit];
+		int delay = ModeDelay(MacroMode.DoubleEdit);
 		state.PulseTimer.Interval = Math.Max(DoubleEditMinimumPulseMs, delay);
 		state.PulseTimer.Start();
 	}
 
 	private void CompleteDoubleEditPulse(MacroRuntimeState state)
 	{
-		if (state.HeldOutput.HasValue)
-		{
-			SendOutput(state.HeldOutput.Value, keyDown: false);
-			state.HeldOutput = null;
-		}
-		if (!_activeModes.Contains(MacroMode.DoubleEdit) || !state.PendingTrigger.HasValue || !_heldInputs.Contains(state.PendingTrigger.Value))
+		ReleaseHeldOutput(state);
+		if (!_activeModes.Contains(MacroMode.DoubleEdit) || !state.PendingTrigger.HasValue || !IsTriggerHeld(state.PendingTrigger.Value))
 		{
 			state.DelayTimer.Stop();
 			state.RepeatTimer.Stop();
@@ -7293,7 +7482,7 @@ internal sealed class MainForm : Form
 			state.PendingTrigger = null;
 			return;
 		}
-		int delay = _modeDelays[MacroMode.DoubleEdit];
+		int delay = ModeDelay(MacroMode.DoubleEdit);
 		switch (state.DoubleEditPhase)
 		{
 		case DoubleEditStage.Key1Pulse:
@@ -7319,11 +7508,7 @@ internal sealed class MainForm : Form
 	private void PulseOutput(MacroMode mode, OutputBind output)
 	{
 		MacroRuntimeState macroRuntimeState = _runtime[mode];
-		if (macroRuntimeState.HeldOutput.HasValue)
-		{
-			SendOutput(macroRuntimeState.HeldOutput.Value, keyDown: false);
-			macroRuntimeState.HeldOutput = null;
-		}
+		ReleaseHeldOutput(macroRuntimeState);
 		SendOutput(output, keyDown: true);
 		macroRuntimeState.HeldOutput = output;
 		macroRuntimeState.PulseTimer.Stop();
@@ -7334,17 +7519,13 @@ internal sealed class MainForm : Form
 	{
 		MacroRuntimeState macroRuntimeState = _runtime[mode];
 		macroRuntimeState.PulseTimer.Stop();
-		if (macroRuntimeState.HeldOutput.HasValue)
-		{
-			SendOutput(macroRuntimeState.HeldOutput.Value, keyDown: false);
-			macroRuntimeState.HeldOutput = null;
-		}
+		ReleaseHeldOutput(macroRuntimeState);
 		switch (mode)
 		{
 		case MacroMode.Pickup:
-			if (_activeModes.Contains(mode) && macroRuntimeState.PendingTrigger.HasValue && _heldInputs.Contains(macroRuntimeState.PendingTrigger.Value))
+			if (_activeModes.Contains(mode) && macroRuntimeState.PendingTrigger.HasValue && IsTriggerHeld(macroRuntimeState.PendingTrigger.Value))
 			{
-				macroRuntimeState.RepeatTimer.Interval = Math.Max(PickupMinimumRepeatDelayMs, _modeDelays[MacroMode.Pickup] - 18);
+				macroRuntimeState.RepeatTimer.Interval = Math.Max(PickupMinimumRepeatDelayMs, ModeDelay(MacroMode.Pickup) - 18);
 				macroRuntimeState.RepeatTimer.Start();
 			}
 			else
@@ -7354,13 +7535,18 @@ internal sealed class MainForm : Form
 			}
 			break;
 		case MacroMode.ResetBuilding:
-			if (macroRuntimeState.ResetStage == ResetBuildingStage.EditPulse)
+			if (_activeModes.Contains(mode) && macroRuntimeState.ResetStage == ResetBuildingStage.EditPulse)
 			{
 				macroRuntimeState.ResetStage = ResetBuildingStage.WaitingForReset;
-				macroRuntimeState.DelayTimer.Interval = Math.Max(1, _modeDelays[MacroMode.ResetBuilding]);
+				macroRuntimeState.DelayTimer.Interval = Math.Max(1, ModeDelay(MacroMode.ResetBuilding));
 				macroRuntimeState.DelayTimer.Start();
 			}
-			else if (macroRuntimeState.ResetStage == ResetBuildingStage.ResetPulse)
+			else if (_activeModes.Contains(mode) && macroRuntimeState.ResetStage == ResetBuildingStage.ResetPulse)
+			{
+				macroRuntimeState.ResetStage = ResetBuildingStage.None;
+				macroRuntimeState.PendingTrigger = null;
+			}
+			else if (!_activeModes.Contains(mode))
 			{
 				macroRuntimeState.ResetStage = ResetBuildingStage.None;
 				macroRuntimeState.PendingTrigger = null;
@@ -7370,7 +7556,7 @@ internal sealed class MainForm : Form
 			if (_activeModes.Contains(mode) && macroRuntimeState.PendingTrigger.HasValue && IsTriggerHeld(macroRuntimeState.PendingTrigger.Value))
 			{
 				// Building key is still held: keep placing until it is released.
-				macroRuntimeState.RepeatTimer.Interval = Math.Max(AutoPlaceMinimumRepeatDelayMs, _modeDelays[MacroMode.AutoPlace] - 18);
+				macroRuntimeState.RepeatTimer.Interval = Math.Max(AutoPlaceMinimumRepeatDelayMs, ModeDelay(MacroMode.AutoPlace) - 18);
 				macroRuntimeState.RepeatTimer.Start();
 			}
 			else
@@ -7392,7 +7578,7 @@ internal sealed class MainForm : Form
 		case MacroMode.DoubleEdit:
 		{
 			MacroRuntimeState macroRuntimeState2 = _runtime[mode];
-			if (!_activeModes.Contains(mode) || !macroRuntimeState2.PendingTrigger.HasValue || !_heldInputs.Contains(macroRuntimeState2.PendingTrigger.Value) || macroRuntimeState2.DoubleEditPhase != DoubleEditStage.WaitingForRepeat)
+			if (!_activeModes.Contains(mode) || !macroRuntimeState2.PendingTrigger.HasValue || !IsTriggerHeld(macroRuntimeState2.PendingTrigger.Value) || macroRuntimeState2.DoubleEditPhase != DoubleEditStage.WaitingForRepeat)
 			{
 				macroRuntimeState2.RepeatTimer.Stop();
 				macroRuntimeState2.PendingTrigger = null;
@@ -7425,16 +7611,13 @@ internal sealed class MainForm : Form
 		{
 			MacroRuntimeState macroRuntimeState = _runtime[mode];
 			macroRuntimeState.RepeatTimer.Stop();
-			if (_activeModes.Contains(mode) && macroRuntimeState.PendingTrigger.HasValue && _heldInputs.Contains(macroRuntimeState.PendingTrigger.Value))
+			if (_activeModes.Contains(mode) && macroRuntimeState.PendingTrigger.HasValue && IsTriggerHeld(macroRuntimeState.PendingTrigger.Value))
 			{
 				OutputBind? outputBind = HoldOutput(mode);
 				if (outputBind.HasValue)
 				{
 					OutputBind valueOrDefault = outputBind.GetValueOrDefault();
-					if (macroRuntimeState.HeldOutput.HasValue)
-					{
-						SendOutput(macroRuntimeState.HeldOutput.Value, keyDown: false);
-					}
+					ReleaseHeldOutput(macroRuntimeState);
 					SendOutput(valueOrDefault, keyDown: true);
 					macroRuntimeState.HeldOutput = valueOrDefault;
 					macroRuntimeState.PulseTimer.Stop();
@@ -7451,7 +7634,15 @@ internal sealed class MainForm : Form
 
 	private void SetStatus()
 	{
+		if (IsDisposed || Disposing)
+		{
+			return;
+		}
 		_isActive = _activeModes.Count > 0;
+		if (!_isActive && _macroActiveToast != null && _macroActiveToast.Visible)
+		{
+			_macroActiveToast.HideActive();
+		}
 		bool canEditSettings = HasSettingsAccess && !_isActive;
 		bool canUseResetBuilding = HasResetBuildingAccess;
 		bool canUseTweaks = HasTweaksAccess;
@@ -7669,6 +7860,28 @@ internal sealed class MainForm : Form
 		button.Invalidate();
 	}
 
+	private static int _sendInputFailureReported;
+
+	private static void SendNativeInput(ref Native.INPUT input, string source)
+	{
+		try
+		{
+			if (Native.SendInput(1u, ref input, Marshal.SizeOf<Native.INPUT>()) == 0)
+			{
+				if (System.Threading.Interlocked.Exchange(ref _sendInputFailureReported, 1) == 0)
+				{
+					Program.RecordRecoverableException(
+						new InvalidOperationException("Windows rejected a synthetic input event (Win32 error " + Marshal.GetLastWin32Error() + "). If the game runs as administrator, run Szendo Macro as administrator too."),
+						source);
+				}
+			}
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, source);
+		}
+	}
+
 	private static void SendOutput(OutputBind output, bool keyDown)
 	{
 		if (output.Kind == OutputKind.Keyboard)
@@ -7689,11 +7902,12 @@ internal sealed class MainForm : Form
 						mi = new Native.MOUSEINPUT
 						{
 							dwFlags = 2048u,
-							mouseData = ((output.Kind == OutputKind.MouseWheelUp) ? 120u : 4294967176u)
+							mouseData = ((output.Kind == OutputKind.MouseWheelUp) ? 120u : 4294967176u),
+							dwExtraInfo = Native.InjectedSignature
 						}
 					}
 				};
-				Native.SendInput(1u, ref inputs, Marshal.SizeOf<Native.INPUT>());
+				SendNativeInput(ref inputs, "Sending mouse wheel output");
 			}
 			return;
 		}
@@ -7732,15 +7946,20 @@ internal sealed class MainForm : Form
 				mi = new Native.MOUSEINPUT
 				{
 					dwFlags = dwFlags,
-					mouseData = mouseData
+					mouseData = mouseData,
+					dwExtraInfo = Native.InjectedSignature
 				}
 			}
 		};
-		Native.SendInput(1u, ref inputs2, Marshal.SizeOf<Native.INPUT>());
+		SendNativeInput(ref inputs2, "Sending mouse output");
 	}
 
 	private static void SendKeyboard(Keys key, bool keyDown)
 	{
+		if (key == Keys.None)
+		{
+			return;
+		}
 		uint num = ((!keyDown) ? 2u : 0u);
 		bool flag;
 		switch (key)
@@ -7780,11 +7999,11 @@ internal sealed class MainForm : Form
 					wScan = 0,
 					dwFlags = num,
 					time = 0u,
-					dwExtraInfo = IntPtr.Zero
+					dwExtraInfo = Native.InjectedSignature
 				}
 			}
 		};
-		Native.SendInput(1u, ref inputs, Marshal.SizeOf<Native.INPUT>());
+		SendNativeInput(ref inputs, "Sending keyboard output");
 	}
 }
 

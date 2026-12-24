@@ -49,6 +49,8 @@ internal static class DiscordMembershipGate
 	private static LicenseTier _currentRank;
 	private static string? _lastDenialReason;
 
+	public static SynchronizationContext? UiSynchronizationContext { get; set; }
+
 	public static bool IsMember => _isMember;
 	public static LicenseTier CurrentRank => _currentRank;
 	public static bool HasFullAccessRole { get; private set; }
@@ -238,6 +240,36 @@ internal static class DiscordMembershipGate
 		return _accessToken!;
 	}
 
+	private static Task<DialogResult> ShowSignInPromptAsync()
+	{
+		const string consentText = "Discord sign-in is required to verify Szendo Tweaks membership and rank roles. Szendo Macro requests your basic profile and your member roles in Szendo Tweaks; it cannot read messages or your full server list. Your encrypted login is remembered on this Windows account until you revoke it in Discord or sign in again. Continue?";
+		SynchronizationContext? context = UiSynchronizationContext;
+		if (context == null || SynchronizationContext.Current == context)
+		{
+			return Task.FromResult(MessageBox.Show(consentText, "Discord sign-in", MessageBoxButtons.OKCancel, MessageBoxIcon.Information));
+		}
+		TaskCompletionSource<DialogResult> completion = new TaskCompletionSource<DialogResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+		try
+		{
+			context.Post(delegate
+			{
+				try
+				{
+					completion.TrySetResult(MessageBox.Show(consentText, "Discord sign-in", MessageBoxButtons.OKCancel, MessageBoxIcon.Information));
+				}
+				catch (Exception exception)
+				{
+					completion.TrySetException(exception);
+				}
+			}, null);
+		}
+		catch (Exception exception)
+		{
+			completion.TrySetException(exception);
+		}
+		return completion.Task;
+	}
+
 	private static async Task RefreshTokenAsync()
 	{
 		Dictionary<string, string> values = new Dictionary<string, string>
@@ -251,7 +283,11 @@ internal static class DiscordMembershipGate
 
 	private static async Task AuthorizeAsync()
 	{
-		if (MessageBox.Show("Discord sign-in is required to verify Szendo Tweaks membership and rank roles. Szendo Macro requests your basic profile and your member roles in Szendo Tweaks; it cannot read messages or your full server list. Your encrypted login is remembered on this Windows account until you revoke it in Discord or sign in again. Continue?", "Discord sign-in", MessageBoxButtons.OKCancel, MessageBoxIcon.Information) != DialogResult.OK)
+		// The periodic membership check can reach this from a thread-pool
+		// continuation. Always show the consent prompt on the UI thread so it can
+		// never block or race with the window message loop during gameplay.
+		DialogResult consent = await ShowSignInPromptAsync().ConfigureAwait(false);
+		if (consent != DialogResult.OK)
 		{
 			throw new OperationCanceledException();
 		}

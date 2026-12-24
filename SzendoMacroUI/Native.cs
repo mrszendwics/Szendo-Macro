@@ -114,6 +114,19 @@ internal static class Native
 
 	public const uint XBUTTON2 = 2u;
 
+	public const uint LLKHF_INJECTED = 16u;
+
+	public const uint LLKHF_LOWER_IL_INJECTED = 2u;
+
+	public const uint LLMHF_INJECTED = 1u;
+
+	public const uint LLMHF_LOWER_IL_INJECTED = 2u;
+
+	// Marker written into dwExtraInfo for every synthetic event we send. The
+	// low-level hooks ignore it so a macro output can never re-enter the macro
+	// engine, even if Windows reports the injected flag differently.
+	public const nint InjectedSignature = 0x5A454E44;
+
 	[DllImport("user32.dll", SetLastError = true)]
 	public static extern nint SetWindowsHookEx(int idHook, HookProc callback, nint module, uint threadId);
 

@@ -56,6 +56,13 @@ internal sealed class StatusDot : Control
 			Invalidate();
 		}
 
+		public void HideActive()
+		{
+			_lifetime.Stop();
+			_elapsed = 0;
+			base.Visible = false;
+		}
+
 		private void AdvanceLifetime(object? sender, EventArgs e)
 		{
 			_elapsed += _lifetime.Interval;

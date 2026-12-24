@@ -38,9 +38,9 @@ internal sealed class KeyboardHook : IDisposable
 
 	private const int WM_MOUSEWHEEL = 522;
 
-	private const uint LLKHF_INJECTED = 16u;
+	private const uint KeyboardInjectedMask = 18u;
 
-	private const uint LLMHF_INJECTED = 1u;
+	private const uint MouseInjectedMask = 3u;
 
 	private readonly Native.HookProc _keyboardCallback;
 
@@ -94,7 +94,7 @@ internal sealed class KeyboardHook : IDisposable
 				if (flag2 || flag3)
 				{
 					Native.KBDLLHOOKSTRUCT kBDLLHOOKSTRUCT = Marshal.PtrToStructure<Native.KBDLLHOOKSTRUCT>(lParam);
-					if ((kBDLLHOOKSTRUCT.flags & 0x10) == 0)
+					if ((kBDLLHOOKSTRUCT.flags & KeyboardInjectedMask) == 0 && kBDLLHOOKSTRUCT.dwExtraInfo != Native.InjectedSignature)
 					{
 						bool changed = flag2
 							? _pressedKeys.Add(unchecked((int)kBDLLHOOKSTRUCT.vkCode))
@@ -111,7 +111,7 @@ internal sealed class KeyboardHook : IDisposable
 		{
 			ReportFailure(exception);
 		}
-		return Native.CallNextHookEx(_keyboardHook, code, wParam, lParam);
+		return ContinueHook(_keyboardHook, code, wParam, lParam);
 	}
 
 	private nint MouseHookCallback(int code, nint wParam, nint lParam)
@@ -147,7 +147,8 @@ internal sealed class KeyboardHook : IDisposable
 				Keys keys2 = keys;
 				if (keys2 != Keys.None)
 				{
-					if ((Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam).flags & 1) == 0)
+					Native.MSLLHOOKSTRUCT buttonHookData = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
+					if ((buttonHookData.flags & MouseInjectedMask) == 0 && buttonHookData.dwExtraInfo != Native.InjectedSignature)
 					{
 						bool flag;
 						switch (num)
@@ -172,7 +173,7 @@ internal sealed class KeyboardHook : IDisposable
 				else if (num == 522)
 				{
 					Native.MSLLHOOKSTRUCT mSLLHOOKSTRUCT = Marshal.PtrToStructure<Native.MSLLHOOKSTRUCT>(lParam);
-					if ((mSLLHOOKSTRUCT.flags & 1) == 0)
+					if ((mSLLHOOKSTRUCT.flags & MouseInjectedMask) == 0 && mSLLHOOKSTRUCT.dwExtraInfo != Native.InjectedSignature)
 					{
 						short num2 = (short)(mSLLHOOKSTRUCT.mouseData >> 16);
 						if (num2 != 0)
@@ -188,7 +189,20 @@ internal sealed class KeyboardHook : IDisposable
 		{
 			ReportFailure(exception);
 		}
-		return Native.CallNextHookEx(_mouseHook, code, wParam, lParam);
+		return ContinueHook(_mouseHook, code, wParam, lParam);
+	}
+
+	private static nint ContinueHook(nint hook, int code, nint wParam, nint lParam)
+	{
+		try
+		{
+			return Native.CallNextHookEx(hook, code, wParam, lParam);
+		}
+		catch
+		{
+			// Nothing may escape a native hook callback into Windows.
+			return IntPtr.Zero;
+		}
 	}
 
 	private void ReportFailure(Exception exception)
