@@ -457,6 +457,10 @@ internal sealed class AppearanceDialog : Form
 	private void DrawPreview(object? sender, PaintEventArgs e)
 	{
 		Graphics graphics = e.Graphics;
+		if (_previewPanel.Width <= 72 || _previewPanel.Height <= 48)
+		{
+			return;
+		}
 		graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
 		graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
 		Rectangle outer = new Rectangle(1, 1, _previewPanel.Width - 3, _previewPanel.Height - 3);

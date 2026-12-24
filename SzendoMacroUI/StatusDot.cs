@@ -85,6 +85,10 @@ internal sealed class StatusDot : Control
 
 		protected override void OnPaint(PaintEventArgs e)
 		{
+			if (base.Width < 4 || base.Height < 4)
+			{
+				return;
+			}
 			base.OnPaint(e);
 			_ = base.ClientRectangle;
 			e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;

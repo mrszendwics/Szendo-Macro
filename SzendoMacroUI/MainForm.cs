@@ -651,14 +651,16 @@ internal sealed class MainForm : Form
 			};
 		}
 		_membershipCheckTimer.Interval = 600000;
-		_membershipCheckTimer.Tick += async delegate
+		_membershipCheckTimer.Tick += delegate
 		{
-			_membershipCheckTimer.Stop();
-			if (_rankRefreshInProgress)
+			_ = RunUiActionAsync(async delegate
 			{
-				_membershipCheckTimer.Start();
-				return;
-			}
+				_membershipCheckTimer.Stop();
+				if (_rankRefreshInProgress)
+				{
+					_membershipCheckTimer.Start();
+					return;
+				}
 			_rankRefreshInProgress = true;
 			bool terminate = false;
 			try
@@ -721,6 +723,7 @@ internal sealed class MainForm : Form
 					_membershipCheckTimer.Start();
 				}
 			}
+			}, "Periodic Discord membership verification");
 		};
 		base.FormClosing += HandleFormClosing;
 		base.Shown += delegate
@@ -1594,7 +1597,7 @@ internal sealed class MainForm : Form
 		Show();
 		base.WindowState = FormWindowState.Normal;
 		Activate();
-		_ = RefreshAccessAfterTrayRestoreAsync();
+		_ = RunUiActionAsync(RefreshAccessAfterTrayRestoreAsync, "Discord verification after tray restore");
 	}
 
 	private async Task RefreshAccessAfterTrayRestoreAsync()
@@ -2093,11 +2096,24 @@ internal sealed class MainForm : Form
 		return page;
 	}
 
-	private async void UpdateTelemetry(object? sender, EventArgs e)
+	private void UpdateTelemetry(object? sender, EventArgs e)
 	{
-		if (_tweakCpuRing == null || _tweakGpuRing == null || _tweakRamRing == null || _tweakCpuRing.IsDisposed || _tweakGpuRing.IsDisposed || _tweakRamRing.IsDisposed) return;
-		if (_telemetryReadInProgress) return;
-		_telemetryReadInProgress = true;
+		try
+		{
+			if (_tweakCpuRing == null || _tweakGpuRing == null || _tweakRamRing == null || _tweakCpuRing.IsDisposed || _tweakGpuRing.IsDisposed || _tweakRamRing.IsDisposed) return;
+			if (_telemetryReadInProgress) return;
+			_telemetryReadInProgress = true;
+			_ = RunUiActionAsync(UpdateTelemetryCoreAsync, "System telemetry update");
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			_telemetryReadInProgress = false;
+			Program.RecordRecoverableException(exception, "System telemetry update");
+		}
+	}
+
+	private async Task UpdateTelemetryCoreAsync()
+	{
 		try
 		{
 			SystemTelemetrySnapshot snapshot = await Task.Run(SystemTelemetry.Read);
@@ -2110,10 +2126,26 @@ internal sealed class MainForm : Form
 		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
 		{
 			// Telemetry is informational; a hardware query failure must not crash the app.
+			Program.RecordRecoverableException(exception, "System telemetry update");
 		}
 		finally
 		{
 			_telemetryReadInProgress = false;
+		}
+	}
+
+	// Every asynchronous UI action is awaited inside this guard instead of an
+	// async void event handler. An unexpected failure is written to the crash
+	// report folder while the window stays open and usable.
+	private async Task RunUiActionAsync(Func<Task> action, string source)
+	{
+		try
+		{
+			await action();
+		}
+		catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+		{
+			Program.RecordRecoverableException(exception, source);
 		}
 	}
 
@@ -2152,7 +2184,7 @@ internal sealed class MainForm : Form
 		restore.Controls.Add(_tweakRestoreDescription);
 		_tweakRestoreButton = new RoundedButton { Location = new Point(tweakContentWidth - 194, 14), Size = new Size(174, 34), Text = "CREATE RESTORE POINT", FillColor = Palette.CardAlt, HoverColor = Palette.GreenHover, TextColor = Palette.White, Font = new Font(Palette.FontFamily, 6.5f, FontStyle.Bold), CornerRadius = 7 };
 		RoundedButton restoreButton = _tweakRestoreButton;
-		restoreButton.Click += async delegate { await CreateRestorePointAsync(); };
+		restoreButton.Click += delegate { _ = RunUiActionAsync(CreateRestorePointAsync, "Creating a restore point"); };
 		restore.Controls.Add(restoreButton);
 		page.Controls.Add(restore);
 
@@ -2318,7 +2350,7 @@ internal sealed class MainForm : Form
 		Label status = new Label { AutoSize = true, Location = new Point(20, height - 31), Text = _appliedTweakIds.Contains(tweakId) ? "Applied" : "Ready", ForeColor = Palette.Muted, Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold), BackColor = Palette.Card };
 		card.Controls.Add(status);
 		RoundedButton action = new RoundedButton { Location = new Point(width - 122, height - 42), Size = new Size(102, 30), Text = "APPLY", FillColor = Palette.Green, HoverColor = Palette.GreenHover, TextColor = Color.FromArgb(5, 20, 8), Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold), CornerRadius = 7 };
-		action.Click += async delegate { await ApplyTweakCardAsync(tweakId, action, status); };
+		action.Click += delegate { _ = RunUiActionAsync(() => ApplyTweakCardAsync(tweakId, action, status), "Applying tweak " + tweakId); };
 		card.Controls.Add(action);
 		page.Controls.Add(card);
 		_tweakCards.Add((card, category));
@@ -3688,9 +3720,9 @@ internal sealed class MainForm : Form
 			CornerRadius = 8,
 			Enabled = !AppBuild.IsDeveloperBuild && !AppBuild.IsControllerBuild
 		};
-		_updateButton.Click += async delegate
+		_updateButton.Click += delegate
 		{
-			await HandleUpdateButtonClickAsync();
+			_ = RunUiActionAsync(HandleUpdateButtonClickAsync, "Update button");
 		};
 		updatePanel.Controls.Add(_updateButton);
 		panel.Controls.Add(updatePanel);
@@ -3728,9 +3760,9 @@ internal sealed class MainForm : Form
 			Font = new Font(Palette.FontFamily, 7f, FontStyle.Bold),
 			CornerRadius = 8
 		};
-		_activateLicenseButton.Click += async delegate
+		_activateLicenseButton.Click += delegate
 		{
-			await RefreshDiscordRankAsync();
+			_ = RunUiActionAsync(RefreshDiscordRankAsync, "Manual Discord rank refresh");
 		};
 		licensePanel.Controls.Add(_activateLicenseButton);
 		licensePanel.Controls.Add(new Label

@@ -47,6 +47,10 @@ internal sealed class RoundedPanel : Panel
 	protected override void OnPaintBackground(PaintEventArgs e)
 	{
 		base.OnPaintBackground(e);
+		if (base.ClientRectangle.Width < 1 || base.ClientRectangle.Height < 1)
+		{
+			return;
+		}
 		e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
 		e.Graphics.PixelOffsetMode = PixelOffsetMode.HighQuality;
 		e.Graphics.CompositingQuality = CompositingQuality.HighQuality;

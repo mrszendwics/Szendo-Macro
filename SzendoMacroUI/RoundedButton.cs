@@ -297,8 +297,12 @@ internal sealed class RoundedButton : Button
 			e.Graphics.DrawPath(pen, graphicsPath);
 			if (Selected)
 			{
-				using LinearGradientBrush brush2 = new LinearGradientBrush(new Rectangle(4, 10, 4, base.Height - 20), Palette.Teal, Palette.Green, 90f);
-				RoundedGeometry.FillRoundedRectangle(e.Graphics, brush2, new Rectangle(4, 10, 4, base.Height - 20), 2);
+				int accentHeight = base.Height - 20;
+				if (accentHeight > 0)
+				{
+					using LinearGradientBrush brush2 = new LinearGradientBrush(new Rectangle(4, 10, 4, accentHeight), Palette.Teal, Palette.Green, 90f);
+					RoundedGeometry.FillRoundedRectangle(e.Graphics, brush2, new Rectangle(4, 10, 4, accentHeight), 2);
+				}
 			}
 			Rectangle rectangle = new Rectangle(12, (base.Height - 26) / 2, 28, 26);
 			using (GraphicsPath path = RoundedGeometry.CreatePath(rectangle, 8))
