@@ -1,5 +1,8 @@
-4B8AFE46E50853782D095B8F6880764CBF761010BE7466D97A19B757CEA6F284
+﻿51AF2D27D81C6BB56A6D7E0ABCC39467EF2406375D86E55255231FE74EBAD9B5
 
+# Szendo Macro.exe (installed application payload) SHA-256:
+# 4184960A795F7F9B2CA0E512B42268BD9B6F40CFDD60B8B1F474EBCE15BE9FBD
+#
 # The setup executable is distributed as a GitHub Release asset because GitHub
 # rejects normal repository files larger than 100 MB. Generate its checksum
 # locally with: Get-FileHash "Szendo Macro Setup v2.1.exe" -Algorithm SHA256
