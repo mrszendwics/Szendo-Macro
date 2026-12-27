@@ -11,8 +11,12 @@ internal sealed class StatusDot : Control
 	{
 		private readonly Timer _lifetime = new Timer
 		{
-			Interval = 15
+			Interval = 33
 		};
+
+		private readonly Font _titleFont = new Font(Palette.FontFamily, 9f, FontStyle.Bold);
+
+		private readonly Font _detailFont = new Font(Palette.FontFamily, 7.5f, FontStyle.Regular);
 
 		private string _activeMacros = "";
 
@@ -65,25 +69,33 @@ internal sealed class StatusDot : Control
 
 		private void AdvanceLifetime(object? sender, EventArgs e)
 		{
-			_elapsed += _lifetime.Interval;
-			if (_elapsed < 220)
+			try
 			{
-				float num = (float)_elapsed / 220f;
-				float num2 = 1f - MathF.Pow(1f - num, 3f);
-				base.Left = _targetLeft + (int)MathF.Round(28f * (1f - num2));
+				_elapsed += _lifetime.Interval;
+				if (_elapsed < 220)
+				{
+					float num = (float)_elapsed / 220f;
+					float num2 = 1f - MathF.Pow(1f - num, 3f);
+					base.Left = _targetLeft + (int)MathF.Round(28f * (1f - num2));
+					Invalidate();
+					return;
+				}
+				if (_elapsed < 2720)
+				{
+					base.Left = _targetLeft;
+					Invalidate();
+					return;
+				}
+				float num3 = Math.Min(1f, (float)(_elapsed - 220 - 2500) / 260f);
+				base.Left = _targetLeft + (int)MathF.Round(14f * num3);
 				Invalidate();
-				return;
+				if (!(num3 < 1f))
+				{
+					_lifetime.Stop();
+					base.Visible = false;
+				}
 			}
-			if (_elapsed < 2720)
-			{
-				base.Left = _targetLeft;
-				Invalidate();
-				return;
-			}
-			float num3 = Math.Min(1f, (float)(_elapsed - 220 - 2500) / 260f);
-			base.Left = _targetLeft + (int)MathF.Round(14f * num3);
-			Invalidate();
-			if (!(num3 < 1f))
+			catch (Exception)
 			{
 				_lifetime.Stop();
 				base.Visible = false;
@@ -126,10 +138,8 @@ internal sealed class StatusDot : Control
 			{
 				e.Graphics.FillEllipse(brush2, rect);
 			}
-			using Font font = new Font(Palette.FontFamily, 9f, FontStyle.Bold);
-			using Font font2 = new Font(Palette.FontFamily, 7.5f, FontStyle.Regular);
-			TextRenderer.DrawText(e.Graphics, "MACRO ACTIVE", font, new Rectangle(40, 13, base.Width - 58, 21), Palette.Green, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
-			TextRenderer.DrawText(e.Graphics, _activeMacros, font2, new Rectangle(40, 38, base.Width - 58, 23), Palette.White, TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+			TextRenderer.DrawText(e.Graphics, "MACRO ACTIVE", _titleFont, new Rectangle(40, 13, base.Width - 58, 21), Palette.Green, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+			TextRenderer.DrawText(e.Graphics, _activeMacros, _detailFont, new Rectangle(40, 38, base.Width - 58, 23), Palette.White, TextFormatFlags.EndEllipsis | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
 		}
 
 		protected override void Dispose(bool disposing)
@@ -138,6 +148,8 @@ internal sealed class StatusDot : Control
 			{
 				_lifetime.Stop();
 				_lifetime.Dispose();
+				_titleFont.Dispose();
+				_detailFont.Dispose();
 			}
 			base.Dispose(disposing);
 		}
@@ -147,7 +159,7 @@ internal sealed class StatusDot : Control
 
 	private readonly Timer _pulseTimer = new Timer
 	{
-		Interval = 45
+		Interval = 66
 	};
 
 	private bool _pulse;
@@ -215,8 +227,15 @@ internal sealed class StatusDot : Control
 		BackColor = Color.Transparent;
 		_pulseTimer.Tick += delegate
 		{
-			_pulsePhase = (_pulsePhase + 0.12f) % ((float)Math.PI * 2f);
-			Invalidate();
+			try
+			{
+				_pulsePhase = (_pulsePhase + 0.16f) % ((float)Math.PI * 2f);
+				Invalidate();
+			}
+			catch (Exception)
+			{
+				_pulseTimer.Stop();
+			}
 		};
 	}
 

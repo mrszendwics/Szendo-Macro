@@ -2,7 +2,7 @@
 
 ## Release builds
 
-- [PC setup v2.1](./releases/Szendo%20Macro%20Setup%20v2.1.exe)
+- [PC setup v2.1.1](./releases/Szendo%20Macro%20Setup%20v2.1.1.exe)
 
 Transparent source release for the Szendo Macro Windows desktop application.
 
@@ -17,7 +17,7 @@ The published setup is a self-contained Windows x64 build. On a supported Window
 ## What the app does
 
 - Provides configurable keyboard and mouse bindings for the supported macro modules.
-- Uses Discord OAuth to check membership and roles when access verification is enabled.
+- Uses Discord OAuth to check membership and roles when access verification is enabled. The community server invite is https://discord.gg/szendotweaks (backup: https://discord.gg/JxB7vuZZJu). If membership is not detected, the app shows which Discord account is signed in so you can join with that account or sign in with the account that joined.
 - Applies the highest matching role in this order: Owner, Dev, Booster, VIP, then Free.
 - Denies access for the configured banned role and shows an appeal message instead of the macro UI.
 - Stores optional Discord bot credentials in Windows Credential Manager, never in the normal settings file.
@@ -51,7 +51,7 @@ The resulting executable is a self-contained Windows build. A developer build ca
 Download the executable from the Releases page and compare its SHA-256 value with [`SHA256SUMS.txt`](./SHA256SUMS.txt):
 
 ```powershell
-Get-FileHash ".\Szendo Macro 1.5.90.exe" -Algorithm SHA256
+Get-FileHash ".\Szendo Macro Setup v2.1.1.exe" -Algorithm SHA256
 ```
 
 GitHub has a 100 MB limit for normal repository blobs, so the large portable and setup executables should be published as GitHub Release assets rather than committed to the source tree.

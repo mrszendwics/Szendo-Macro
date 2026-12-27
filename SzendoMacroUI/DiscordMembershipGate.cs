@@ -33,7 +33,8 @@ internal static class DiscordMembershipGate
 	private const string HelperRoleId = "1571907418634457128";
 	private const string SrModRoleId = "1489235285509279766";
 	private const string AdminRoleId = "1582519260780175440";
-	private const string InviteUrl = "https://discord.gg/R2vZdDBmS4";
+	public const string InviteUrl = "https://discord.gg/szendotweaks";
+	public const string FallbackInviteUrl = "https://discord.gg/JxB7vuZZJu";
 	private const string RedirectUri = "http://127.0.0.1:43829/callback";
 	private const int RedirectPort = 43829;
 	private const uint CryptProtectUiForbidden = 0x1;
@@ -48,6 +49,7 @@ internal static class DiscordMembershipGate
 	private static bool _isMember;
 	private static LicenseTier _currentRank;
 	private static string? _lastDenialReason;
+	private static string? _signedInAccount;
 
 	public static SynchronizationContext? UiSynchronizationContext { get; set; }
 
@@ -55,18 +57,25 @@ internal static class DiscordMembershipGate
 	public static LicenseTier CurrentRank => _currentRank;
 	public static bool HasFullAccessRole { get; private set; }
 	public static bool HasResetBuildingRole { get; private set; }
+	public static string? SignedInAccount => _signedInAccount;
 
 	public static bool EnsureMemberAtStartup()
 	{
 		try
 		{
-			bool member = CheckMembershipAsync(force: true).GetAwaiter().GetResult();
-			if (member)
+			// Keep the user in the app while they join the server, instead of forcing
+			// a full restart and making them sign in again just to retry the check.
+			for (int attempt = 0; attempt < 12; attempt++)
 			{
-				return true;
+				if (CheckMembershipAsync(force: true).GetAwaiter().GetResult())
+				{
+					return true;
+				}
+				if (ShowJoinPrompt(null, allowRetry: true) != JoinPromptResult.Retry)
+				{
+					return false;
+				}
 			}
-
-			ShowJoinPrompt(null);
 			return false;
 		}
 		catch (OperationCanceledException)
@@ -96,17 +105,7 @@ internal static class DiscordMembershipGate
 
 			EnsureCacheLoaded();
 			string accessToken = await GetAccessTokenAsync(forceRefresh: false).ConfigureAwait(false);
-			DeviceAccessResult result;
-			try
-			{
-				result = await CheckDiscordRankAsync(accessToken).ConfigureAwait(false);
-			}
-			catch (UnauthorizedAccessException)
-			{
-				_accessToken = null;
-				string refreshedToken = await GetAccessTokenAsync(forceRefresh: true).ConfigureAwait(false);
-				result = await CheckDiscordRankAsync(refreshedToken).ConfigureAwait(false);
-			}
+			DeviceAccessResult result = await CheckRankWithScopeRecoveryAsync(accessToken).ConfigureAwait(false);
 			_lastDenialReason = result.Allowed ? null : result.Reason;
 			_isMember = result.Allowed;
 			// A denial is authoritative. Never leave a previously granted rank active
@@ -126,20 +125,64 @@ internal static class DiscordMembershipGate
 		}
 	}
 
+	private static async Task<DeviceAccessResult> CheckRankWithScopeRecoveryAsync(string accessToken)
+	{
+		try
+		{
+			return await CheckDiscordRankAsync(accessToken).ConfigureAwait(false);
+		}
+		catch (UnauthorizedAccessException)
+		{
+			_accessToken = null;
+			// A token refresh keeps the scopes that were originally granted. Try that
+			// silently first, then fall back to a brand new OAuth authorization so
+			// older cached logins that never granted guilds.members.read can recover.
+			try
+			{
+				string refreshedToken = await GetAccessTokenAsync(forceRefresh: true).ConfigureAwait(false);
+				return await CheckDiscordRankAsync(refreshedToken).ConfigureAwait(false);
+			}
+			catch (UnauthorizedAccessException)
+			{
+				_accessToken = null;
+				_accessTokenExpiresAt = default;
+				_refreshToken = null;
+				DeleteTokenCache();
+				string reauthorizedToken = await GetAccessTokenAsync(forceRefresh: true).ConfigureAwait(false);
+				return await CheckDiscordRankAsync(reauthorizedToken).ConfigureAwait(false);
+			}
+		}
+	}
+
 	private static async Task<DeviceAccessResult> CheckDiscordRankAsync(string accessToken)
 	{
-		using HttpRequestMessage memberRequest = CreateDiscordRequest("https://discord.com/api/v10/users/@me/guilds/" + GuildId + "/member", accessToken);
-		using HttpResponseMessage memberResponse = await Http.SendAsync(memberRequest).ConfigureAwait(false);
+		using HttpResponseMessage memberResponse = await SendDiscordGetAsync("https://discord.com/api/v10/users/@me/guilds/" + GuildId + "/member", accessToken).ConfigureAwait(false);
 		if (memberResponse.StatusCode == HttpStatusCode.NotFound)
 		{
-			return new DeviceAccessResult(false, "Join the Szendo Tweaks Discord server to use Szendo Macro.", LicenseTier.None);
+			string? username = await GetSignedInUsernameAsync(accessToken).ConfigureAwait(false);
+			_signedInAccount = string.IsNullOrWhiteSpace(username) ? null : "@" + username;
+			string accountHint = _signedInAccount == null
+				? ""
+				: " You are signed in as " + _signedInAccount + "; make sure you joined the server with this Discord account (or sign in with the account that joined).";
+			return new DeviceAccessResult(false, "Join the Szendo Tweaks Discord server to use Szendo Macro." + accountHint, LicenseTier.None);
 		}
 		if (memberResponse.StatusCode == HttpStatusCode.Unauthorized || memberResponse.StatusCode == HttpStatusCode.Forbidden)
 		{
 			throw new UnauthorizedAccessException("Discord sign-in no longer grants access to server roles. Sign in again and approve the role scope.");
 		}
-		memberResponse.EnsureSuccessStatusCode();
+		if (!memberResponse.IsSuccessStatusCode)
+		{
+			throw new HttpRequestException("Discord membership check failed with HTTP " + (int)memberResponse.StatusCode + " (" + memberResponse.ReasonPhrase + ").");
+		}
 		using JsonDocument memberDocument = JsonDocument.Parse(await memberResponse.Content.ReadAsStringAsync().ConfigureAwait(false));
+		if (memberDocument.RootElement.TryGetProperty("user", out JsonElement memberUser)
+			&& memberUser.ValueKind == JsonValueKind.Object
+			&& memberUser.TryGetProperty("username", out JsonElement memberUsername)
+			&& memberUsername.ValueKind == JsonValueKind.String)
+		{
+			string? username = memberUsername.GetString();
+			_signedInAccount = string.IsNullOrWhiteSpace(username) ? null : "@" + username;
+		}
 		HashSet<string> roleIds = new HashSet<string>(StringComparer.Ordinal);
 		if (memberDocument.RootElement.TryGetProperty("roles", out JsonElement roles) && roles.ValueKind == JsonValueKind.Array)
 		{
@@ -182,6 +225,78 @@ internal static class DiscordMembershipGate
 		return request;
 	}
 
+	private static async Task<HttpResponseMessage> SendDiscordGetAsync(string url, string accessToken)
+	{
+		// Discord rate-limits OAuth member lookups and returns 429 with Retry-After.
+		// Retry a couple of times instead of turning a burst of launches into a crash.
+		const int maxAttempts = 3;
+		for (int attempt = 1; ; attempt++)
+		{
+			using HttpRequestMessage request = CreateDiscordRequest(url, accessToken);
+			HttpResponseMessage response = await Http.SendAsync(request).ConfigureAwait(false);
+			bool retryable = response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500;
+			if (!retryable || attempt >= maxAttempts)
+			{
+				return response;
+			}
+			TimeSpan delay = GetRetryDelay(response, attempt);
+			response.Dispose();
+			await Task.Delay(delay).ConfigureAwait(false);
+		}
+	}
+
+	private static TimeSpan GetRetryDelay(HttpResponseMessage response, int attempt)
+	{
+		double seconds = 0;
+		if (response.Headers.RetryAfter != null)
+		{
+			if (response.Headers.RetryAfter.Delta.HasValue)
+			{
+				seconds = response.Headers.RetryAfter.Delta.Value.TotalSeconds;
+			}
+			else if (response.Headers.RetryAfter.Date.HasValue)
+			{
+				seconds = (response.Headers.RetryAfter.Date.Value - DateTimeOffset.UtcNow).TotalSeconds;
+			}
+		}
+		if (seconds <= 0 && response.Headers.TryGetValues("X-RateLimit-Reset-After", out IEnumerable<string>? resetValues))
+		{
+			foreach (string resetValue in resetValues)
+			{
+				if (double.TryParse(resetValue, System.Globalization.NumberStyles.Float, System.Globalization.CultureInfo.InvariantCulture, out double parsed))
+				{
+					seconds = parsed;
+					break;
+				}
+			}
+		}
+		if (seconds <= 0)
+		{
+			seconds = attempt;
+		}
+		return TimeSpan.FromMilliseconds(Math.Clamp(seconds, 0.5, 4.0) * 1000);
+	}
+
+	private static async Task<string?> GetSignedInUsernameAsync(string accessToken)
+	{
+		try
+		{
+			using HttpResponseMessage response = await SendDiscordGetAsync("https://discord.com/api/v10/users/@me", accessToken).ConfigureAwait(false);
+			if (!response.IsSuccessStatusCode)
+			{
+				return null;
+			}
+			using JsonDocument document = JsonDocument.Parse(await response.Content.ReadAsStringAsync().ConfigureAwait(false));
+			return document.RootElement.TryGetProperty("username", out JsonElement username) && username.ValueKind == JsonValueKind.String
+				? username.GetString()
+				: null;
+		}
+		catch
+		{
+			return null;
+		}
+	}
+
 	public static void MarkMembershipUnavailable()
 	{
 		_isMember = false;
@@ -190,27 +305,67 @@ internal static class DiscordMembershipGate
 		HasResetBuildingRole = false;
 	}
 
-	public static void ShowJoinPrompt(IWin32Window? owner)
+	internal enum JoinPromptResult
+	{
+		Cancel,
+		Retry
+	}
+
+	public static JoinPromptResult ShowJoinPrompt(IWin32Window? owner, bool allowRetry = false)
 	{
 		if (!string.IsNullOrWhiteSpace(_lastDenialReason)
 			&& _lastDenialReason.StartsWith("You have been banned from Szendo Macro", StringComparison.OrdinalIgnoreCase))
 		{
 			using BannedAccessForm bannedForm = new BannedAccessForm(_lastDenialReason);
 			bannedForm.ShowDialog(owner);
-			return;
+			return JoinPromptResult.Cancel;
 		}
 		if (!string.IsNullOrWhiteSpace(_lastDenialReason)
 			&& !_lastDenialReason.StartsWith("Join the Szendo Tweaks Discord server", StringComparison.OrdinalIgnoreCase))
 		{
 			MessageBox.Show(owner, _lastDenialReason, "Szendo Macro access denied", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-			return;
+			return JoinPromptResult.Cancel;
 		}
 
-		DialogResult result = MessageBox.Show(owner, "To use Szendo Macro, you must join the Szendo Tweaks Discord server. Open the invite?", "Discord membership required", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
-		if (result == DialogResult.Yes)
+		string accountText = string.IsNullOrWhiteSpace(_signedInAccount)
+			? ""
+			: " with the Discord account " + _signedInAccount;
+		string prompt = "To use Szendo Macro, you must join the Szendo Tweaks Discord server" + accountText + "."
+			+ (string.IsNullOrWhiteSpace(_signedInAccount) ? "" : "\n\nIf you already joined the server, sign in with the Discord account that is in the server (or join with " + _signedInAccount + ").")
+			+ "\n\nOpen the invite?";
+		DialogResult result = MessageBox.Show(owner, prompt, "Discord membership required", MessageBoxButtons.YesNo, MessageBoxIcon.Information);
+		if (result != DialogResult.Yes)
+		{
+			return JoinPromptResult.Cancel;
+		}
+		bool opened = false;
+		try
 		{
 			Process.Start(new ProcessStartInfo(InviteUrl) { UseShellExecute = true });
+			opened = true;
 		}
+		catch
+		{
+		}
+		if (!opened)
+		{
+			try
+			{
+				Process.Start(new ProcessStartInfo(FallbackInviteUrl) { UseShellExecute = true });
+				opened = true;
+			}
+			catch
+			{
+			}
+		}
+		if (!allowRetry)
+		{
+			return JoinPromptResult.Cancel;
+		}
+		string verifyText = "Join the Szendo Tweaks Discord server in your browser, then click OK to verify your membership again.\n\n"
+			+ "If the invite did not open, use one of these links:\n" + InviteUrl + "\n" + FallbackInviteUrl;
+		DialogResult verify = MessageBox.Show(owner, verifyText, "Verify Discord membership", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+		return verify == DialogResult.OK ? JoinPromptResult.Retry : JoinPromptResult.Cancel;
 	}
 
 	private static async Task<string> GetAccessTokenAsync(bool forceRefresh)
@@ -369,16 +524,30 @@ internal static class DiscordMembershipGate
 
 	private static async Task ExchangeTokenAsync(Dictionary<string, string> values)
 	{
-		using FormUrlEncodedContent content = new FormUrlEncodedContent(values);
-		using HttpResponseMessage response = await Http.PostAsync("https://discord.com/api/v10/oauth2/token", content).ConfigureAwait(false);
-		string responseText = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
-		if (!response.IsSuccessStatusCode)
+		string responseText;
+		HttpStatusCode statusCode;
+		for (int attempt = 1; ; attempt++)
+		{
+			using FormUrlEncodedContent content = new FormUrlEncodedContent(values);
+			using HttpResponseMessage response = await Http.PostAsync("https://discord.com/api/v10/oauth2/token", content).ConfigureAwait(false);
+			bool retryable = response.StatusCode == HttpStatusCode.TooManyRequests || (int)response.StatusCode >= 500;
+			if (retryable && attempt < 3)
+			{
+				TimeSpan delay = GetRetryDelay(response, attempt);
+				await Task.Delay(delay).ConfigureAwait(false);
+				continue;
+			}
+			statusCode = response.StatusCode;
+			responseText = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
+			break;
+		}
+		if ((int)statusCode < 200 || (int)statusCode >= 300)
 		{
 			if (values.TryGetValue("grant_type", out string? grantType) && grantType == "refresh_token" && responseText.Contains("invalid_grant", StringComparison.OrdinalIgnoreCase))
 			{
 				throw new InvalidRefreshTokenException();
 			}
-			throw new HttpRequestException("Discord OAuth token request failed (HTTP " + (int)response.StatusCode + ").");
+			throw new HttpRequestException("Discord OAuth token request failed (HTTP " + (int)statusCode + ").");
 		}
 
 		using JsonDocument document = JsonDocument.Parse(responseText);

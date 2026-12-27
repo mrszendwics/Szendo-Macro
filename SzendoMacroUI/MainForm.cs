@@ -630,8 +630,15 @@ internal sealed class MainForm : Form
 		}
 		_dashboardWheelTimer.Tick += delegate
 		{
-			_dashboardWheelTimer.Stop();
-			SetDashboardKeycapState(_mouseWheelKeycap, isDown: false);
+			try
+			{
+				_dashboardWheelTimer.Stop();
+				SetDashboardKeycapState(_mouseWheelKeycap, isDown: false);
+			}
+			catch (Exception exception) when (exception is not OutOfMemoryException and not StackOverflowException)
+			{
+				Program.RecordRecoverableException(exception, "Dashboard mouse wheel indicator");
+			}
 		};
 		ApplyUiScale(_uiScalePercent);
 		InitializeTrayIcon();
@@ -673,24 +680,30 @@ internal sealed class MainForm : Form
 				}
 				if (!stillMember)
 				{
-					_membershipCheckFailures = 0;
 					StopMacro();
-					DiscordMembershipGate.ShowJoinPrompt(this);
+					stillMember = await TryRestoreMembershipAsync(alreadyCheckedNotMember: true);
+					if (IsDisposed || Disposing)
+					{
+						terminate = true;
+						return;
+					}
+				}
+				if (!stillMember)
+				{
+					_membershipCheckFailures = 0;
 					terminate = true;
 					Application.Exit();
+					return;
+				}
+				_membershipCheckFailures = 0;
+				if (AppBuild.IsDeveloperBuild)
+				{
+					ApplyLicenseAccess(LicenseTier.Dev, "DEV BUILD: all modules and configuration are unlocked.");
 				}
 				else
 				{
-					_membershipCheckFailures = 0;
-					if (AppBuild.IsDeveloperBuild)
-					{
-						ApplyLicenseAccess(LicenseTier.Dev, "DEV BUILD: all modules and configuration are unlocked.");
-					}
-					else
-					{
-						LicenseTier tier = DiscordMembershipGate.CurrentRank;
-						ApplyLicenseAccess(tier, GetDiscordRankStatus(tier));
-					}
+					LicenseTier tier = DiscordMembershipGate.CurrentRank;
+					ApplyLicenseAccess(tier, GetDiscordRankStatus(tier));
 				}
 			}
 			catch (Exception exception)
@@ -1644,11 +1657,20 @@ internal sealed class MainForm : Form
 		bool terminate = false;
 		try
 		{
-			if (!await DiscordMembershipGate.CheckMembershipAsync(force: false))
+			bool trayStillMember = await DiscordMembershipGate.CheckMembershipAsync(force: false);
+			if (!trayStillMember)
+			{
+				StopMacro();
+				trayStillMember = await TryRestoreMembershipAsync(alreadyCheckedNotMember: true);
+				if (IsDisposed || Disposing)
+				{
+					terminate = true;
+					return;
+				}
+			}
+			if (!trayStillMember)
 			{
 				_membershipCheckFailures = 0;
-				StopMacro();
-				DiscordMembershipGate.ShowJoinPrompt(this);
 				terminate = true;
 				Application.Exit();
 				return;
@@ -2356,8 +2378,8 @@ internal sealed class MainForm : Form
 		_telemetryTimer ??= new Timer { Interval = 4000 };
 		_telemetryTimer.Tick -= UpdateTelemetry;
 		_telemetryTimer.Tick += UpdateTelemetry;
-		_telemetryTimer.Start();
-		UpdateTelemetry(null, EventArgs.Empty);
+		// Started on demand by ShowPage only while the Tools page is visible.
+		// Spawning nvidia-smi.exe every 4 seconds during gameplay caused hitching.
 		return page;
 	}
 
@@ -3406,7 +3428,7 @@ internal sealed class MainForm : Form
 			BackColor = Color.Transparent
 		});
 		panel.Controls.Add(roundedPanel);
-		AddAboutLinkCard(panel, 0, 284, 302, "DISCORD COMMUNITY", "discord.gg/R2vZdDBmS4", "https://discord.gg/R2vZdDBmS4");
+		AddAboutLinkCard(panel, 0, 284, 302, "DISCORD COMMUNITY", "discord.gg/szendotweaks", "https://discord.gg/szendotweaks");
 		AddAboutLinkCard(panel, 318, 284, 302, "WEBSITE", "szendotweaks.lovable.app", "https://szendotweaks.lovable.app/");
 		AddAboutLinkCard(panel, 636, 284, 302, "TIKTOK", "tiktok.com/@mr_szendwics", "https://www.tiktok.com/@mr_szendwics");
 		RoundedPanel roundedPanel2 = MakeCard(0, 430, 940, 94, Palette.CardAlt);
@@ -4119,6 +4141,24 @@ internal sealed class MainForm : Form
 		}
 	}
 
+	private async Task<bool> TryRestoreMembershipAsync(bool alreadyCheckedNotMember)
+	{
+		bool checkedNotMember = alreadyCheckedNotMember;
+		for (int attempt = 0; attempt < 12; attempt++)
+		{
+			if (!checkedNotMember && await DiscordMembershipGate.CheckMembershipAsync(force: true))
+			{
+				return true;
+			}
+			checkedNotMember = false;
+			if (DiscordMembershipGate.ShowJoinPrompt(this, allowRetry: true) != DiscordMembershipGate.JoinPromptResult.Retry)
+			{
+				return false;
+			}
+		}
+		return false;
+	}
+
 	private async Task RefreshDiscordRankAsync()
 	{
 		if (AppBuild.IsDeveloperBuild || _licenseRequestInProgress)
@@ -4138,7 +4178,14 @@ internal sealed class MainForm : Form
 			if (!stillMember)
 			{
 				StopMacro();
-				DiscordMembershipGate.ShowJoinPrompt(this);
+				stillMember = await TryRestoreMembershipAsync(alreadyCheckedNotMember: true);
+				if (IsDisposed || Disposing)
+				{
+					return;
+				}
+			}
+			if (!stillMember)
+			{
 				Application.Exit();
 				return;
 			}
@@ -7113,11 +7160,11 @@ internal sealed class MainForm : Form
 			{
 				return;
 			}
-			if (!InvokeRequired)
-			{
-				ExecuteUiCallbackSafely(action);
-				return;
-			}
+			// Low-level keyboard/mouse hooks deliver events on the UI thread.
+			// Always defer the macro work to the next message-loop turn so the
+			// native hook callback returns immediately and can never re-enter
+			// itself, block Windows' hook timeout, or open a dialog inside a
+			// native callback. BeginInvoke preserves the input event order.
 			BeginInvoke(new Action(() => ExecuteUiCallbackSafely(action)));
 		}
 		catch (Exception exception) when (exception is InvalidOperationException or ObjectDisposedException or InvalidAsynchronousStateException)
@@ -7182,7 +7229,9 @@ internal sealed class MainForm : Form
 					return;
 				}
 				{
-					foreach (MacroMode activeMode in _activeModes)
+					// Snapshot the active set: a hook/timer callback must never see a
+					// collection that changes while the loop is running.
+					foreach (MacroMode activeMode in _activeModes.ToList())
 					{
 						MacroRuntimeState macroRuntimeState = _runtime[activeMode];
 						if (!macroRuntimeState.PendingTrigger.HasValue && IsTriggerForMode(activeMode, bind))
@@ -7849,6 +7898,21 @@ internal sealed class MainForm : Form
 		SetBottomTabState(_toolsTab, mode == MacroMode.Tools);
 		SetBottomTabState(_settingsTab, mode == MacroMode.Settings);
 		SetBottomTabState(_aboutTab, mode == MacroMode.AboutUs);
+		if (_telemetryTimer != null)
+		{
+			if (mode == MacroMode.Tools)
+			{
+				if (!_telemetryTimer.Enabled)
+				{
+					_telemetryTimer.Start();
+				}
+				UpdateTelemetry(null, EventArgs.Empty);
+			}
+			else if (_telemetryTimer.Enabled)
+			{
+				_telemetryTimer.Stop();
+			}
+		}
 	}
 
 	private static void SetBottomTabState(RoundedButton? button, bool selected)

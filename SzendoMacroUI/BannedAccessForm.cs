@@ -8,8 +8,6 @@ namespace SzendoMacroUI;
 
 internal sealed class BannedAccessForm : Form
 {
-	private const string DefaultAppealUrl = "https://discord.gg/R2vZdDBmS4";
-
 	public BannedAccessForm(string message)
 	{
 		Text = "Szendo Macro — Access denied";
@@ -104,7 +102,7 @@ internal sealed class BannedAccessForm : Form
 
 		LinkLabel link = new LinkLabel
 		{
-			Text = DefaultAppealUrl,
+			Text = DiscordMembershipGate.InviteUrl,
 			AutoSize = true,
 			Location = new Point(40, 249),
 			LinkColor = Color.FromArgb(77, 220, 115),
@@ -115,7 +113,7 @@ internal sealed class BannedAccessForm : Form
 		{
 			try
 			{
-				Process.Start(new ProcessStartInfo(DefaultAppealUrl) { UseShellExecute = true });
+				Process.Start(new ProcessStartInfo(DiscordMembershipGate.InviteUrl) { UseShellExecute = true });
 			}
 			catch
 			{

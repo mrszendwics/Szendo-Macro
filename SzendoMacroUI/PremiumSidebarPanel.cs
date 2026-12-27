@@ -24,9 +24,16 @@ internal sealed class PremiumSidebarPanel : Panel
 		SetStyle(ControlStyles.UserPaint | ControlStyles.ResizeRedraw | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer, value: true);
 		_animation.Tick += delegate
 		{
-			float elapsedScale = (float)_animation.Interval / 60f;
-			_phase = (_phase + 0.012f * Palette.AnimationSpeedPercent / 100f * elapsedScale) % ((float)Math.PI * 2f);
-			Invalidate();
+			try
+			{
+				float elapsedScale = (float)_animation.Interval / 60f;
+				_phase = (_phase + 0.012f * Palette.AnimationSpeedPercent / 100f * elapsedScale) % ((float)Math.PI * 2f);
+				Invalidate();
+			}
+			catch (Exception)
+			{
+				_animation.Stop();
+			}
 		};
 	}
 

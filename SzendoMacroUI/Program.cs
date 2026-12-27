@@ -1,5 +1,6 @@
 using System;
 using System.Diagnostics;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -52,13 +53,14 @@ internal static class Program
 
 	private static void RunApplication(string[] args)
 	{
+		Task cleanupTask;
 		try
 		{
 			// A previous auto-update downloads a ~309 MB setup into temp. Once the new
 			// version is running, permanently wipe that setup so it does not stay on
 			// disk. Runs in the background so the big overwrite cannot delay startup,
 			// and retries briefly in case the installer is still exiting.
-			_ = Task.Run(delegate
+			cleanupTask = Task.Run(delegate
 			{
 				try
 				{
@@ -73,14 +75,20 @@ internal static class Program
 		catch (Exception exception)
 		{
 			RecordRecoverableException(exception, "Cleaning up downloaded update setup");
+			cleanupTask = Task.CompletedTask;
 		}
 		if (!PolicyConsent.EnsureAccepted())
 		{
 			return;
 		}
+		// Start the update check before the Discord gate. The gate runs first in
+		// older releases, so users blocked by an outdated membership check could
+		// never reach the auto-updater and stayed stuck on the broken build.
+		Task<bool> startupUpdateTask = StartStartupUpdateAsync(cleanupTask);
 	#if !SZENDO_DEV_BUILD
 		if (!DiscordMembershipGate.EnsureMemberAtStartup())
 		{
+			WaitForStartupUpdateBeforeExit(startupUpdateTask);
 			return;
 		}
 	#endif
@@ -109,16 +117,126 @@ internal static class Program
 				return;
 			}
 			startupUpdateHandled = true;
-			_ = RunStartupUpdateCheckAsync(form);
+			_ = RunStartupUpdateCheckAsync(form, startupUpdateTask);
 		};
 		Application.Run(form);
 	}
 
-	private static async Task RunStartupUpdateCheckAsync(MainForm form)
+	private static Task<bool> StartStartupUpdateAsync(Task cleanupTask)
 	{
 		try
 		{
-			if (!await UpdateService.CheckAndStartSetupAsync())
+			return Task.Run(async delegate
+			{
+				try
+				{
+					// Never race the stale-setup cleanup in temp against a fresh download.
+					await cleanupTask.ConfigureAwait(false);
+				}
+				catch
+				{
+				}
+				try
+				{
+					return await UpdateService.CheckAndStartSetupAsync().ConfigureAwait(false);
+				}
+				catch (Exception exception)
+				{
+					RecordRecoverableException(exception, "Startup update check");
+					return false;
+				}
+			});
+		}
+		catch (Exception exception)
+		{
+			RecordRecoverableException(exception, "Startup update check");
+			return Task.FromResult(false);
+		}
+	}
+
+	private static void WaitForStartupUpdateBeforeExit(Task<bool> updateTask)
+	{
+		try
+		{
+			if (updateTask.IsCompleted)
+			{
+				return;
+			}
+			using Form waitForm = new Form
+			{
+				Text = "Szendo Macro",
+				FormBorderStyle = FormBorderStyle.FixedSingle,
+				ControlBox = false,
+				StartPosition = FormStartPosition.CenterScreen,
+				ClientSize = new Size(430, 118),
+				BackColor = Color.FromArgb(17, 24, 32),
+				ForeColor = Color.White,
+				Font = new Font("Segoe UI", 9.5f, FontStyle.Regular),
+				ShowInTaskbar = true
+			};
+			Label statusLabel = new Label
+			{
+				Text = "Checking for a newer Szendo Macro version...",
+				AutoSize = false,
+				Left = 20,
+				Top = 18,
+				Width = 390,
+				Height = 24,
+				ForeColor = Color.White,
+				BackColor = Color.Transparent
+			};
+			ProgressBar progress = new ProgressBar
+			{
+				Style = ProgressBarStyle.Marquee,
+				MarqueeAnimationSpeed = 30,
+				Left = 20,
+				Top = 58,
+				Width = 390,
+				Height = 18
+			};
+			waitForm.Controls.Add(statusLabel);
+			waitForm.Controls.Add(progress);
+			waitForm.Show();
+			waitForm.Refresh();
+			while (!updateTask.IsCompleted && !waitForm.IsDisposed)
+			{
+				Application.DoEvents();
+				Thread.Sleep(25);
+			}
+			bool updateStarted = false;
+			try
+			{
+				updateStarted = updateTask.GetAwaiter().GetResult();
+			}
+			catch
+			{
+			}
+			if (updateStarted && !waitForm.IsDisposed)
+			{
+				statusLabel.Text = "A newer version was found. Installing the update...";
+				waitForm.Refresh();
+				for (int i = 0; i < 60 && !waitForm.IsDisposed; i++)
+				{
+					Application.DoEvents();
+					Thread.Sleep(50);
+				}
+			}
+			if (!waitForm.IsDisposed)
+			{
+				waitForm.Close();
+			}
+		}
+		catch (Exception exception)
+		{
+			RecordRecoverableException(exception, "Waiting for startup update");
+		}
+	}
+
+	private static async Task RunStartupUpdateCheckAsync(MainForm form, Task<bool> updateTask)
+	{
+		try
+		{
+			if (!await updateTask)
 			{
 				return;
 			}

@@ -119,17 +119,24 @@ internal sealed class RoundedButton : Button
 		BackColor = Color.Transparent;
 		_hoverAnimation.Tick += delegate
 		{
-			float num = (_hover ? 1f : 0f);
-			_hoverProgress += (num - _hoverProgress) * (0.32f * Palette.AnimationSpeedPercent / 100f);
-			if (MathF.Abs(num - _hoverProgress) < 0.025f)
+			try
 			{
-				_hoverProgress = num;
+				float num = (_hover ? 1f : 0f);
+				_hoverProgress += (num - _hoverProgress) * (0.32f * Palette.AnimationSpeedPercent / 100f);
+				if (MathF.Abs(num - _hoverProgress) < 0.025f)
+				{
+					_hoverProgress = num;
+				}
+				if (_hoverProgress == num)
+				{
+					_hoverAnimation.Stop();
+				}
+				Invalidate();
 			}
-			if (_hoverProgress == num)
+			catch (Exception)
 			{
 				_hoverAnimation.Stop();
 			}
-			Invalidate();
 		};
 	}
 
